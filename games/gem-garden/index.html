@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gem Garden</title>
+<style>
+html,body{margin:0;height:100%;background:#1b1036;overflow:hidden;touch-action:none;user-select:none}
+canvas{display:block;margin:auto;width:min(100vw,56.25vh);height:min(100vh,177.78vw)}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Gem Garden game"></canvas>
+<script src="../_kit/compat.js"></script>
+<script>
+{
+/** Tuning knobs. */
+const CFG = { size: 8, kinds: 6, startMoves: 25, movesPerLevel: 15, targetBase: 1200, fallSpeed: 14, swapSpeed: 12 };
+const W = 360, H = 640, CS = 42, OX = 12, OY = 170, N = CFG.size;
+const COLORS = ['#ff4d6d', '#ffb703', '#3ddc97', '#4cc9f0', '#b388ff', '#ff8fd8'];
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const dpr = Math.min(2, devicePixelRatio || 1); cv.width = W * dpr; cv.height = H * dpr; g.scale(dpr, dpr);
+let best = 0; try { best = +localStorage.getItem('gemGardenBest') || 0 } catch (e) {}
+
+const S = { mode: 'title', grid: [], sel: null, phase: 'idle', pend: null, score: 0, moves: 0, level: 1, combo: 1, parts: [], pops: [], t: 0 };
+const rnd = n => Math.floor(Math.random() * n);
+const gem = (k, r, c) => ({ k, x: c, y: r });
+
+function newBoard() {
+  S.grid = [];
+  for (let r = 0; r < N; r++) {
+    S.grid.push([]);
+    for (let c = 0; c < N; c++) {
+      let k; do { k = rnd(CFG.kinds) } while ((c > 1 && S.grid[r][c - 1].k === k && S.grid[r][c - 2].k === k) || (r > 1 && S.grid[r - 1][c].k === k && S.grid[r - 2][c].k === k));
+      S.grid[r].push(gem(k, r - N - 2, c));
+    }
+  }
+  if (!hasMoves()) newBoard();
+}
+function start() { Object.assign(S, { mode: 'play', score: 0, moves: CFG.startMoves, level: 1, sel: null, phase: 'fall', combo: 1, parts: [], pops: [] }); newBoard() }
+const target = () => CFG.targetBase * S.level * (S.level + 1) / 2;
+
+function matches() {
+  const m = new Set(), G = S.grid;
+  for (let r = 0; r < N; r++) for (let c = 0; c < N;) {
+    let e = c; while (e + 1 < N && G[r][e + 1].k === G[r][c].k) e++;
+    if (e - c >= 2) for (let i = c; i <= e; i++) m.add(r * N + i);
+    c = e + 1;
+  }
+  for (let c = 0; c < N; c++) for (let r = 0; r < N;) {
+    let e = r; while (e + 1 < N && G[e + 1][c].k === G[r][c].k) e++;
+    if (e - r >= 2) for (let i = r; i <= e; i++) m.add(i * N + c);
+    r = e + 1;
+  }
+  return m;
+}
+function swapCells(a, b) { const G = S.grid, t = G[a.r][a.c]; G[a.r][a.c] = G[b.r][b.c]; G[b.r][b.c] = t }
+function hasMoves() {
+  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) for (const [dr, dc] of [[0, 1], [1, 0]]) {
+    const b = { r: r + dr, c: c + dc }; if (b.r >= N || b.c >= N) continue;
+    swapCells({ r, c }, b); const ok = matches().size > 0; swapCells({ r, c }, b);
+    if (ok) return true;
+  }
+  return false;
+}
+function clear(m) {
+  const gained = m.size * 10 * S.combo;
+  S.score += gained;
+  let sx = 0, sy = 0;
+  for (const id of m) {
+    const r = Math.floor(id / N), c = id % N, cx = OX + c * CS + CS / 2, cy = OY + r * CS + CS / 2;
+    sx += cx; sy += cy;
+    for (let i = 0; i < 6; i++) S.parts.push({ x: cx, y: cy, vx: (Math.random() - .5) * 220, vy: (Math.random() - .7) * 220, a: 1, col: COLORS[S.grid[r][c].k] });
+    S.grid[r][c] = null;
+  }
+  S.pops.push({ x: sx / m.size, y: sy / m.size, txt: '+' + gained + (S.combo > 1 ? '  x' + S.combo : ''), a: 1 });
+  for (let c = 0; c < N; c++) {
+    const col = [];
+    for (let r = N - 1; r >= 0; r--) if (S.grid[r][c]) col.push(S.grid[r][c]);
+    let spawnY = -1;
+    for (let r = N - 1; r >= 0; r--) S.grid[r][c] = col.length ? col.shift() : gem(rnd(CFG.kinds), spawnY--, c);
+  }
+}
+function settle(dt) {
+  let done = true;
+  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+    const q = S.grid[r][c];
+    const sp = (S.phase === 'fall' ? CFG.fallSpeed : CFG.swapSpeed) * dt;
+    q.y += Math.max(-sp, Math.min(sp, r - q.y)); q.x += Math.max(-sp, Math.min(sp, c - q.x));
+    if (Math.abs(q.y - r) > .001 || Math.abs(q.x - c) > .001) done = false;
+  }
+  return done;
+}
+function shuffle() {
+  const all = S.grid.flat();
+  do { for (let i = all.length - 1; i > 0; i--) { const j = rnd(i + 1); [all[i], all[j]] = [all[j], all[i]] }
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) S.grid[r][c] = all[r * N + c];
+  } while (matches().size || !hasMoves());
+  S.pops.push({ x: W / 2, y: OY + 4 * CS, txt: 'Shuffle!', a: 1 });
+}
+function trySwap(a, b) {
+  if (S.phase !== 'idle' || Math.abs(a.r - b.r) + Math.abs(a.c - b.c) !== 1) return;
+  swapCells(a, b); S.pend = [a, b]; S.phase = 'swap'; S.sel = null;
+}
+
+function update(dt) {
+  S.t += dt;
+  for (const p of S.parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 500 * dt; p.a -= dt * 1.6 }
+  S.parts = S.parts.filter(p => p.a > 0);
+  for (const p of S.pops) { p.y -= 40 * dt; p.a -= dt * .9 }
+  S.pops = S.pops.filter(p => p.a > 0);
+  const done = settle(dt);
+  if (S.mode !== 'play' || !done) return;
+  if (S.phase === 'swap') {
+    const m = matches();
+    if (m.size) { S.moves--; S.combo = 1; clear(m); S.phase = 'fall' }
+    else { swapCells(...S.pend); S.phase = 'back' }
+  } else if (S.phase === 'back') S.phase = 'idle';
+  else if (S.phase === 'fall') {
+    const m = matches();
+    if (m.size) { S.combo++; clear(m) }
+    else {
+      S.phase = 'idle';
+      if (S.score >= target()) { S.level++; S.moves += CFG.movesPerLevel; S.pops.push({ x: W / 2, y: OY + 3 * CS, txt: 'Level ' + S.level + '!', a: 1.4 }) }
+      if (S.moves <= 0) { S.mode = 'over'; best = Math.max(best, S.score); try { localStorage.setItem('gemGardenBest', best) } catch (e) {} }
+      else if (!hasMoves()) shuffle();
+    }
+  }
+}
+
+/* ---------- input ---------- */
+let down = null;
+function cellAt(e) {
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+  const c = Math.floor((x - OX) / CS), rr = Math.floor((y - OY) / CS);
+  return { x, y, cell: c >= 0 && c < N && rr >= 0 && rr < N ? { r: rr, c } : null };
+}
+cv.addEventListener('pointerdown', e => {
+  if (S.mode !== 'play') { start(); return }
+  const p = cellAt(e); down = p;
+  if (!p.cell || S.phase !== 'idle') return;
+  if (S.sel && Math.abs(S.sel.r - p.cell.r) + Math.abs(S.sel.c - p.cell.c) === 1) { trySwap(S.sel, p.cell); down = null }
+  else S.sel = p.cell;
+});
+cv.addEventListener('pointermove', e => {
+  if (!down || !down.cell || S.phase !== 'idle') return;
+  const p = cellAt(e), dx = p.x - down.x, dy = p.y - down.y;
+  if (Math.hypot(dx, dy) < 18) return;
+  const b = Math.abs(dx) > Math.abs(dy) ? { r: down.cell.r, c: down.cell.c + Math.sign(dx) } : { r: down.cell.r + Math.sign(dy), c: down.cell.c };
+  if (b.r >= 0 && b.r < N && b.c >= 0 && b.c < N) trySwap(down.cell, b);
+  down = null;
+});
+addEventListener('pointerup', () => down = null);
+addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && S.mode !== 'play') start() });
+
+/* ---------- drawing ---------- */
+function shape(k, x, y, s) {
+  g.beginPath();
+  if (k === 0) g.arc(x, y, s, 0, 7);
+  else if (k === 1) { g.moveTo(x, y - s); g.lineTo(x + s, y); g.lineTo(x, y + s); g.lineTo(x - s, y) }
+  else if (k === 2) g.roundRect(x - s * .85, y - s * .85, s * 1.7, s * 1.7, 5);
+  else if (k === 3) { g.moveTo(x, y - s); g.lineTo(x + s * .95, y + s * .75); g.lineTo(x - s * .95, y + s * .75) }
+  else if (k === 4) for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; g[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * s, y + Math.sin(a) * s) }
+  else for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? s * .48 : s; g[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * rr, y + Math.sin(a) * rr) }
+  g.closePath();
+}
+function drawGem(q, sel) {
+  const x = OX + q.x * CS + CS / 2, y = OY + q.y * CS + CS / 2;
+  if (y < OY - CS / 2) return;
+  const s = 15 + (sel ? Math.sin(S.t * 10) * 1.5 + 1 : 0);
+  g.fillStyle = 'rgba(0,0,0,.25)'; shape(q.k, x + 1, y + 3, s); g.fill();
+  g.fillStyle = COLORS[q.k]; shape(q.k, x, y, s); g.fill();
+  g.fillStyle = 'rgba(255,255,255,.45)'; g.beginPath(); g.ellipse(x - s * .3, y - s * .35, s * .32, s * .18, -.6, 0, 7); g.fill();
+}
+function bg() {
+  const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#2a1a5e'); gr.addColorStop(1, '#13324a');
+  g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#2e8b57';
+  for (let i = 0; i < 9; i++) { g.beginPath(); g.ellipse(i * 45, H - 10, 40, 60, 0, 0, 7); g.fill() }
+  g.fillStyle = '#3cb371';
+  for (let i = 0; i < 9; i++) { g.beginPath(); g.ellipse(i * 45 + 22, H + 5, 30, 50, 0, 0, 7); g.fill() }
+}
+function hud() {
+  g.textAlign = 'center'; g.fillStyle = '#fff'; g.font = '900 28px system-ui,sans-serif'; g.fillText('Gem Garden', W / 2, 46);
+  const box = (x, label, val) => { g.fillStyle = 'rgba(255,255,255,.1)'; g.beginPath(); g.roundRect(x, 66, 104, 56, 14); g.fill(); g.fillStyle = '#c9b8ff'; g.font = '600 12px system-ui,sans-serif'; g.fillText(label, x + 52, 86); g.fillStyle = '#fff'; g.font = '800 22px system-ui,sans-serif'; g.fillText(val, x + 52, 112) };
+  box(12, 'SCORE', S.score); box(128, 'MOVES', S.moves); box(244, 'LEVEL', S.level);
+  const t = target(), prev = CFG.targetBase * (S.level - 1) * S.level / 2, f = Math.max(0, Math.min(1, (S.score - prev) / (t - prev)));
+  g.fillStyle = 'rgba(255,255,255,.12)'; g.beginPath(); g.roundRect(12, 134, 336, 12, 6); g.fill();
+  g.fillStyle = '#ffb703'; g.beginPath(); g.roundRect(12, 134, Math.max(12, 336 * f), 12, 6); g.fill();
+  g.fillStyle = '#ddd'; g.font = '600 11px system-ui,sans-serif'; g.fillText('Next level at ' + t, W / 2, 162);
+}
+function panel(title, lines) {
+  g.fillStyle = 'rgba(15,8,35,.86)'; g.beginPath(); g.roundRect(30, 220, 300, 250, 24); g.fill();
+  g.textAlign = 'center'; g.fillStyle = '#ffb703'; g.font = '900 34px system-ui,sans-serif'; g.fillText(title, W / 2, 280);
+  g.fillStyle = '#fff'; g.font = '16px system-ui,sans-serif'; lines.forEach((l, i) => g.fillText(l, W / 2, 322 + i * 28));
+}
+function draw() {
+  bg();
+  if (S.mode !== 'title') hud();
+  g.fillStyle = 'rgba(255,255,255,.07)'; g.beginPath(); g.roundRect(OX - 6, OY - 6, N * CS + 12, N * CS + 12, 16); g.fill();
+  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) if ((r + c) % 2) { g.fillStyle = 'rgba(255,255,255,.04)'; g.fillRect(OX + c * CS, OY + r * CS, CS, CS) }
+  g.save(); g.beginPath(); g.rect(OX - 6, OY - 6, N * CS + 12, N * CS + 12); g.clip();
+  if (S.grid.length) for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) drawGem(S.grid[r][c], S.sel && S.sel.r === r && S.sel.c === c);
+  g.restore();
+  for (const p of S.parts) { g.globalAlpha = Math.max(0, p.a); g.fillStyle = p.col; g.beginPath(); g.arc(p.x, p.y, 4, 0, 7); g.fill() }
+  g.globalAlpha = 1;
+  for (const p of S.pops) { g.globalAlpha = Math.max(0, Math.min(1, p.a)); g.fillStyle = '#fff'; g.font = '900 22px system-ui,sans-serif'; g.textAlign = 'center'; g.fillText(p.txt, p.x, p.y) }
+  g.globalAlpha = 1;
+  if (S.mode === 'title') panel('GEM GARDEN', ['Swap gems to line up 3 or more', 'Chains score combo bonuses', 'Beat the target to earn moves', 'Tap to start']);
+  if (S.mode === 'over') panel('OUT OF MOVES', ['Score ' + S.score + '   Level ' + S.level, 'Best ' + best, '', 'Tap to play again']);
+}
+
+if (!S.grid.length) newBoard();
+window.__state = S; // read-only hook for automated play tests
+let last = performance.now();
+function loop(now) { const dt = Math.min(.05, (now - last) / 1000); last = now; update(dt); draw(); requestAnimationFrame(loop) }
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

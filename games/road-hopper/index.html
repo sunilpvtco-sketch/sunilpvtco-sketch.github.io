@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Road Hopper</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Road Hopper — hop the chicken forward across roads, rivers and rails. Ride logs over water; don't dawdle. */
+const K = Kit({ id: 'road-hopper', title: 'Road Hopper', bg: '#8ce99a' });
+const { g, W, H } = K;
+const CS = 40, COLS = 9;
+const grassT = K.grass(W, CS, '#8ce99a'), roadT = K.noise(W, CS, '#495057', 14), waterT = K.noise(W, CS, '#4dabf7', 10);
+let S;
+function lane(i) {
+  if (i < 3) return { type: 'grass', trees: [], items: [] };
+  const r = Math.random(), prev = S.lanes[i - 1];
+  const type = r < .35 ? 'road' : r < .55 ? 'water' : r < .63 ? 'rail' : 'grass';
+  const L = { type, dir: Math.random() < .5 ? 1 : -1, speed: K.rand(50, 110) + Math.min(80, i * 1.2), items: [], trees: [] };
+  if (type === 'grass') for (let c = 0; c < COLS; c++) if (Math.random() < .2 && !(prev && prev.type === 'water')) L.trees.push(c);
+  if (type === 'road') { let x = K.rand(0, 120); while (x < W + 200) { L.items.push({ x, w: Math.random() < .25 ? 76 : 44, col: K.pick(['#e03131', '#1c7ed6', '#fab005', '#7048e8', '#f8f9fa']) }); x += K.rand(130, 220) } }
+  if (type === 'water') { let x = K.rand(0, 60); while (x < W + 200) { L.items.push({ x, w: K.pick([80, 110, 140]) }); x += K.rand(150, 210) } L.speed *= .7 }
+  if (type === 'rail') { L.train = { x: -9999, t: K.rand(2, 5) } }
+  return L;
+}
+function newGame() { S = { lanes: [], px: 4, py: 0, ox: 0, hop: 0, cam: 0, score: 0, mode: 'title', face: 0, idle: 0 }; for (let i = 0; i < 40; i++) S.lanes.push(lane(i)) }
+function move(dx, dy) {
+  if (S.mode === 'title') S.mode = 'play'; if (S.mode !== 'play' || S.hop > 0) return;
+  const nx = S.px + dx, ny = S.py + dy; if (nx < 0 || nx >= COLS || ny < 0) return;
+  const L = S.lanes[ny]; if (L.type === 'grass' && L.trees.includes(nx)) return;
+  S.px = nx; S.py = ny; S.hop = 1; S.face = dx ? (dx > 0 ? 1 : 3) : (dy > 0 ? 0 : 2); S.idle = 0; K.sfx('jump');
+  if (ny > S.score) S.score = ny;
+  while (S.lanes.length < S.py + 25) S.lanes.push(lane(S.lanes.length));
+}
+let sw = null;
+K.on('down', (x, y) => { if (S.mode === 'over') return newGame(); sw = { x, y } });
+K.on('up', (x, y) => { if (!sw) return; const dx = x - sw.x, dy = y - sw.y; sw = null; if (Math.hypot(dx, dy) < 20) return move(0, 1); Math.abs(dx) > Math.abs(dy) ? move(Math.sign(dx), 0) : move(0, dy < 0 ? 1 : -1) });
+K.on('key', k => { const d = { ArrowUp: [0, 1], w: [0, 1], ArrowDown: [0, -1], s: [0, -1], ArrowLeft: [-1, 0], a: [-1, 0], ArrowRight: [1, 0], d: [1, 0] }[k]; if (d) move(...d) });
+const rowY = i => H - 110 - i * CS + S.cam;
+function die(why) { if (S.mode !== 'play') return; S.mode = 'over'; S.why = why; K.best(S.score); K.sfx(why === 'Splash!' ? 'bad' : 'hit'); K.shake = .3 }
+function update(dt) {
+  S.hop = Math.max(0, S.hop - dt * 7);
+  for (const L of S.lanes) {
+    for (const it of L.items) { it.x += L.dir * L.speed * dt; if (L.dir > 0 && it.x > W + 40) it.x -= W + it.w + 160; if (L.dir < 0 && it.x + it.w < -40) it.x += W + it.w + 160 }
+    if (L.train) { const t = L.train; if (t.x < -900 || t.x > W + 900) { t.t -= dt; t.warn = t.t < 1.2; if (t.t <= 0) { t.x = L.dir > 0 ? -600 : W + 600; t.t = K.rand(3, 6); t.warn = false } } else t.x += L.dir * 900 * dt }
+  }
+  const camT = Math.max(0, S.py - 4) * CS; S.cam = K.lerp(S.cam, camT, .1);
+  if (S.mode !== 'play') return;
+  S.idle += dt; if (S.idle > 7) return die('Too slow!');
+  const L = S.lanes[S.py], px = S.px * CS + CS / 2 + S.ox;
+  if (L.type === 'road' && L.items.some(c => px > c.x + 4 && px < c.x + c.w - 4)) die('Squashed!');
+  if (L.type === 'rail' && L.train.x > -900 && px > L.train.x && px < L.train.x + 500) die('Hit by a train!');
+  if (L.type === 'water' && S.hop === 0) { const log = L.items.find(l => px > l.x && px < l.x + l.w); if (!log) return die('Splash!'); S.ox += L.dir * L.speed * dt; const cx = S.px * CS + CS / 2 + S.ox; if (cx < 0 || cx > W) die('Swept away!'); if (Math.abs(S.ox) > CS / 2) { const k = Math.round(S.ox / CS); S.px = K.clamp(S.px + k, 0, COLS - 1); S.ox -= k * CS } }
+  else if (L.type !== 'water') S.ox = K.lerp(S.ox, 0, .3);
+}
+function draw() {
+  g.fillStyle = '#8ce99a'; g.fillRect(0, 0, W, H);
+  for (let i = Math.max(0, S.py - 6); i < S.py + 16 && i < S.lanes.length; i++) {
+    const L = S.lanes[i], y = rowY(i); if (y < -CS || y > H) continue;
+    g.drawImage(L.type === 'road' || L.type === 'rail' ? roadT : L.type === 'water' ? waterT : grassT, 0, y);
+    if (L.type === 'grass' && i % 2) { g.fillStyle = 'rgba(0,0,0,.04)'; g.fillRect(0, y, W, CS) }
+    if (L.type === 'road') { g.fillStyle = 'rgba(255,255,255,.5)'; for (let x = 0; x < W; x += 40) g.fillRect(x, y + CS - 2, 20, 2) }
+    if (L.type === 'rail') { g.fillStyle = '#8a5a2b'; for (let x = 0; x < W; x += 16) g.fillRect(x, y + 6, 6, CS - 12); g.fillStyle = '#adb5bd'; g.fillRect(0, y + 10, W, 3); g.fillRect(0, y + CS - 13, W, 3); if (L.train.warn) K.circle(W - 14, y + 8, 6, Math.floor(K.t * 8) % 2 ? '#ff6b6b' : '#5c0000'); if (L.train.x > -900) for (let k = 0; k < 4; k++) { K.rr(L.train.x + k * 125, y + 3, 118, CS - 6, 6); g.fillStyle = k ? '#495057' : '#c92a2a'; g.fill(); g.fillStyle = '#a5d8ff'; for (let w = 10; w < 110; w += 22) g.fillRect(L.train.x + k * 125 + w, y + 9, 14, 9) } }
+    if (L.type === 'water') { g.strokeStyle = 'rgba(255,255,255,.3)'; for (let x = (K.t * 20 * L.dir) % 30; x < W; x += 30) { g.beginPath(); g.arc(x, y + CS / 2, 6, .2, Math.PI - .2); g.stroke() } for (const l of L.items) { K.rr(l.x, y + 6, l.w, CS - 12, 10); g.fillStyle = '#8a5a2b'; g.fill(); g.fillStyle = '#a9743c'; g.fillRect(l.x + 6, y + 10, l.w - 12, 4); K.circle(l.x + l.w - 8, y + CS / 2, 6, '#c08a4a') } }
+    if (L.type === 'road') for (const c of L.items) { K.rr(c.x, y + 6, c.w, CS - 12, 7); g.fillStyle = c.col; g.fill(); g.fillStyle = 'rgba(30,40,60,.75)'; g.fillRect(c.x + (L.dir > 0 ? c.w - 18 : 8), y + 10, 10, CS - 20); g.fillStyle = '#212529'; g.fillRect(c.x + 6, y + 3, 10, 4); g.fillRect(c.x + c.w - 16, y + 3, 10, 4); g.fillRect(c.x + 6, y + CS - 7, 10, 4); g.fillRect(c.x + c.w - 16, y + CS - 7, 10, 4) }
+    for (const t of L.trees) { const x = t * CS + CS / 2; g.fillStyle = '#6b4226'; g.fillRect(x - 4, y + 18, 8, 16); K.circle(x, y + 16, 15, '#2b8a3e'); K.circle(x - 4, y + 11, 7, '#40c057') }
+  }
+  const x = S.px * CS + CS / 2 + S.ox, y = rowY(S.py) + CS / 2 - Math.sin(S.hop * Math.PI) * 14;
+  g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(x, rowY(S.py) + CS - 8, 12, 4, 0, 0, 7); g.fill();
+  if (!(S.mode === 'over' && S.why === 'Splash!')) { K.rr(x - 12, y - 10, 24, 24, 6); g.fillStyle = '#fff'; g.fill(); g.strokeStyle = '#ced4da'; g.stroke(); g.fillStyle = '#e03131'; g.fillRect(x - 3, y - 16, 6, 7); g.fillStyle = '#f08c00'; g.fillRect(x - 3, y + [8, 0, -10, 0][S.face], 6, 5); K.circle(x - 5, y - 3, 2, '#212529'); K.circle(x + 5, y - 3, 2, '#212529') }
+  K.text(String(S.score), 16, 46, 36, '#fff', 'left', 900); K.text('Best ' + K.best(), 16, 68, 12, '#fff', 'left', 700);
+  if (S.mode === 'title') K.panel('ROAD HOPPER', ['Tap or swipe up to hop forward', 'Swipe left / right / down to dodge', 'Ride the logs across the river', 'Tap to start']);
+  if (S.mode === 'over') K.panel(S.why, [`Score ${S.score}`, 'Best ' + K.best(), 'Tap to play again'], { accent: '#ff8787' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Block Fit</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Block Fit — drag blocks onto the 8×8 board. Fill a whole row or column to clear it. Game ends when nothing fits. */
+const K = Kit({ id: 'block-fit', title: 'Block Fit', bg: '#1b1f3b' });
+const { g, W, H } = K;
+const N = 8, CS = 40, BX = (W - N * CS) / 2, BY = 130;
+const SHAPES = [[[0, 0]], [[0, 0], [0, 1]], [[0, 0], [1, 0]], [[0, 0], [0, 1], [0, 2]], [[0, 0], [1, 0], [2, 0]], [[0, 0], [0, 1], [1, 0], [1, 1]], [[0, 0], [0, 1], [0, 2], [0, 3]], [[0, 0], [1, 0], [2, 0], [3, 0]],
+  [[0, 0], [1, 0], [1, 1]], [[0, 1], [1, 0], [1, 1]], [[0, 0], [0, 1], [1, 0]], [[0, 0], [0, 1], [1, 1]], [[0, 0], [1, 0], [2, 0], [2, 1]], [[0, 1], [1, 1], [2, 1], [2, 0]], [[0, 0], [0, 1], [0, 2], [1, 1]],
+  [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [2, 0], [2, 1], [2, 2]], [[0, 0], [0, 1], [0, 2], [0, 3], [0, 4]], [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2]]];
+const COLS = ['#ff6b6b', '#ffa94d', '#ffd43b', '#69db7c', '#38d9a9', '#4dabf7', '#9775fa', '#f783ac'];
+let S;
+function newGame() { S = { b: Array(N * N).fill(null), tray: [], score: 0, mode: 'play', drag: null, combo: 0, flash: [] }; refill() }
+function refill() { S.tray = [0, 1, 2].map(() => ({ shape: K.pick(SHAPES), col: K.pick(COLS) })); checkOver() }
+const fits = (sh, r, c) => sh.every(([dr, dc]) => { const rr = r + dr, cc = c + dc; return rr >= 0 && rr < N && cc >= 0 && cc < N && !S.b[rr * N + cc] });
+const anyFit = sh => { for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) if (fits(sh, r, c)) return true; return false };
+function checkOver() { if (S.tray.every(p => !p || !anyFit(p.shape)) && S.tray.some(Boolean)) { S.mode = 'over'; K.best(S.score); K.sfx('lose') } }
+function place(p, r, c) {
+  p.shape.forEach(([dr, dc]) => S.b[(r + dr) * N + c + dc] = p.col); S.score += p.shape.length; K.sfx('tap');
+  const rows = [...Array(N).keys()].filter(rr => [...Array(N).keys()].every(cc => S.b[rr * N + cc])), cols = [...Array(N).keys()].filter(cc => [...Array(N).keys()].every(rr => S.b[rr * N + cc]));
+  const lines = rows.length + cols.length;
+  if (lines) {
+    S.combo++; const pts = lines * 10 * lines * S.combo; S.score += pts; K.float(`+${pts}${S.combo > 1 ? ' combo ×' + S.combo : ''}`, W / 2, BY + 160, '#ffd43b', 22); K.sfx('coin');
+    rows.forEach(rr => { for (let cc = 0; cc < N; cc++) { S.flash.push({ i: rr * N + cc, t: 1, col: S.b[rr * N + cc] }); S.b[rr * N + cc] = null } });
+    cols.forEach(cc => { for (let rr = 0; rr < N; rr++) { const i = rr * N + cc; if (S.b[i]) S.flash.push({ i, t: 1, col: S.b[i] }); S.b[i] = null } });
+  } else S.combo = 0;
+}
+const trayXY = k => [30 + k * 110, 500];
+const PS = 22;
+K.on('down', (x, y) => {
+  if (S.mode === 'over') return newGame();
+  S.tray.forEach((p, k) => { if (!p) return; const [tx, ty] = trayXY(k); if (x > tx - 10 && x < tx + 100 && y > ty - 20 && y < ty + 110) S.drag = { k, x, y } });
+});
+K.on('move', (x, y, down) => { if (S.drag && down) { S.drag.x = x; S.drag.y = y } });
+function dropCell(d = S.drag) { const p = S.tray[d.k], h = Math.max(...p.shape.map(s => s[0])) + 1, w = Math.max(...p.shape.map(s => s[1])) + 1; return [Math.round((d.y - 70 - h * CS / 2 - BY) / CS), Math.round((d.x - w * CS / 2 - BX) / CS)] }
+K.on('up', () => {
+  const d = S.drag; if (!d) return; S.drag = null; const p = S.tray[d.k], [r, c] = dropCell(d);
+  if (fits(p.shape, r, c)) { place(p, r, c); S.tray[d.k] = null; if (S.tray.every(t => !t)) refill(); else checkOver() } else K.sfx('bad');
+});
+function block(x, y, s, col, a = 1) {
+  g.globalAlpha = a; K.rr(x + 1, y + 1, s - 2, s - 2, s * .18); g.fillStyle = col; g.fill();
+  K.rr(x + 3, y + 3, s - 6, (s - 6) * .4, s * .12); g.fillStyle = 'rgba(255,255,255,.35)'; g.fill();
+  g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(x + 2, y + s - 6, s - 4, 4); g.globalAlpha = 1;
+}
+function draw() {
+  g.fillStyle = K.vgrad(0, H, ['#262b54', '#12152b']); g.fillRect(0, 0, W, H);
+  K.text('BLOCK FIT', W / 2, 44, 26, '#fff', 'center', 900);
+  K.text(`Score ${S.score}  ·  Best ${K.best()}`, W / 2, 80, 16, '#ffd43b', 'center', 800);
+  K.rr(BX - 8, BY - 8, N * CS + 16, N * CS + 16, 14); g.fillStyle = '#0d1024'; g.fill();
+  for (let i = 0; i < N * N; i++) { const x = BX + (i % N) * CS, y = BY + Math.floor(i / N) * CS; K.rr(x + 2, y + 2, CS - 4, CS - 4, 6); g.fillStyle = '#1e2347'; g.fill(); if (S.b[i]) block(x, y, CS, S.b[i]) }
+  S.flash = S.flash.filter(f => (f.t -= .04) > 0); S.flash.forEach(f => block(BX + (f.i % N) * CS, BY + Math.floor(f.i / N) * CS, CS * (1 + (1 - f.t) * .3), '#fff', f.t));
+  if (S.drag) { const p = S.tray[S.drag.k], [r, c] = dropCell(); if (fits(p.shape, r, c)) p.shape.forEach(([dr, dc]) => block(BX + (c + dc) * CS, BY + (r + dr) * CS, CS, p.col, .35)) }
+  S.tray.forEach((p, k) => {
+    if (!p) return; const [tx, ty] = trayXY(k), dragging = S.drag && S.drag.k === k, ok = anyFit(p.shape);
+    if (dragging) { const h = Math.max(...p.shape.map(s => s[0])) + 1, w = Math.max(...p.shape.map(s => s[1])) + 1; p.shape.forEach(([dr, dc]) => block(S.drag.x - w * CS / 2 + dc * CS, S.drag.y - 70 - h * CS / 2 + dr * CS, CS, p.col)) }
+    else p.shape.forEach(([dr, dc]) => block(tx + dc * PS, ty + dr * PS, PS, ok ? p.col : '#495057'));
+  });
+  if (S.mode === 'over') K.panel('NO ROOM LEFT', [`Score ${S.score}`, 'Best ' + K.best(), 'Tap to play again']);
+}
+newGame();
+K.expose(() => S);
+K.run(() => {}, draw);
+}
+</script>
+</body>
+</html>

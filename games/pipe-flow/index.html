@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pipe Flow</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Pipe Flow — tap pipes to rotate them until water reaches every pipe from the tap. */
+const K = Kit({ id: 'pipe-flow', title: 'Pipe Flow', bg: '#1c2833' });
+const { g, W, H } = K;
+const tiles = K.bricks(W, H, '#3a4b5c', '#202a35', 30, 30);
+let level = 1; try { level = +localStorage.getItem('pipe-level') || 1 } catch (e) {}
+const DR = [[-1, 0], [0, 1], [1, 0], [0, -1]]; // N E S W → bits 1 2 4 8
+let S;
+function newGame() {
+  const n = Math.min(8, 4 + Math.floor((level - 1) / 2)), m = Array(n * n).fill(0), seen = new Set([0]), stack = [0];
+  while (stack.length) {
+    const i = stack[stack.length - 1], r = Math.floor(i / n), c = i % n;
+    const opts = DR.map(([dr, dc], d) => [r + dr, c + dc, d]).filter(([rr, cc]) => rr >= 0 && rr < n && cc >= 0 && cc < n && !seen.has(rr * n + cc));
+    if (!opts.length) { stack.pop(); continue }
+    const [rr, cc, d] = K.pick(opts), j = rr * n + cc; m[i] |= 1 << d; m[j] |= 1 << ((d + 2) % 4); seen.add(j); stack.push(j);
+  }
+  const sol = m.slice(); for (let i = 0; i < n * n; i++) for (let k = K.ri(0, 3); k > 0; k--) m[i] = rot(m[i]);
+  S = { n, m, sol, cs: Math.floor(320 / n), mode: 'play', moves: 0, spin: Array(n * n).fill(0) };
+  S.wet = flow();
+}
+const rot = v => ((v << 1) | (v >> 3)) & 15;
+function flow() {
+  const { n, m } = S, wet = new Set([0]), q = [0];
+  while (q.length) { const i = q.shift(), r = Math.floor(i / n), c = i % n; DR.forEach(([dr, dc], d) => { const rr = r + dr, cc = c + dc, j = rr * n + cc; if ((m[i] >> d & 1) && rr >= 0 && rr < n && cc >= 0 && cc < n && (m[j] >> ((d + 2) % 4) & 1) && !wet.has(j)) { wet.add(j); q.push(j) } }) }
+  return wet;
+}
+const BX = () => (W - S.n * S.cs) / 2, BY = 160;
+K.on('down', (x, y) => {
+  if (S.mode === 'won') { level++; try { localStorage.setItem('pipe-level', level) } catch (e) {} newGame(); return }
+  if (y > 540) { newGame(); return }
+  const c = Math.floor((x - BX()) / S.cs), r = Math.floor((y - BY) / S.cs); if (c < 0 || c >= S.n || r < 0 || r >= S.n) return;
+  const i = r * S.n + c; S.m[i] = rot(S.m[i]); S.spin[i] = -Math.PI / 2; S.moves++; K.sfx('click');
+  S.wet = flow(); if (S.wet.size === S.n * S.n) { S.mode = 'won'; K.best(level); K.sfx('win'); K.burst(W / 2, 300, '#4dabf7', 50, 280) }
+});
+function pipe(x, y, v, wet, cs, ang) {
+  g.save(); g.translate(x + cs / 2, y + cs / 2); g.rotate(ang);
+  for (const [w, col] of [[cs * .36, '#495057'], [cs * .3, '#adb5bd'], [cs * .18, wet ? '#4dabf7' : '#343a40']]) {
+    g.strokeStyle = col; g.lineWidth = w; g.lineCap = 'butt';
+    for (let d = 0; d < 4; d++) if (v >> d & 1) { const [dy, dx] = DR[d]; g.beginPath(); g.moveTo(0, 0); g.lineTo(dx * cs / 2, dy * cs / 2); g.stroke() }
+    K.circle(0, 0, w / 2, col);
+  }
+  if (wet) K.circle(0, 0, cs * .07, '#d0ebff');
+  for (let d = 0; d < 4; d++) if (v >> d & 1) { const [dy, dx] = DR[d]; g.fillStyle = '#868e96'; g.save(); g.translate(dx * cs * .42, dy * cs * .42); g.rotate(d % 2 ? Math.PI / 2 : 0); g.fillRect(-cs * .2, -cs * .04, cs * .4, cs * .08); g.restore() }
+  g.restore();
+}
+function draw() {
+  g.drawImage(tiles, 0, 0); g.fillStyle = 'rgba(10,20,30,.45)'; g.fillRect(0, 0, W, H);
+  K.bar('Level ' + level, 'PIPE FLOW', 'Moves ' + S.moves, { bg: 'rgba(0,0,0,.5)' });
+  K.text(`Connect every pipe · ${S.wet.size}/${S.n * S.n} filled`, W / 2, 100, 14, '#d0ebff', 'center', 700);
+  const bx = BX(), cs = S.cs;
+  K.rr(bx - 8, BY - 8, cs * S.n + 16, cs * S.n + 16, 10); g.fillStyle = 'rgba(0,0,0,.4)'; g.fill();
+  // tap
+  g.fillStyle = '#c92a2a'; g.fillRect(bx - 30, BY + cs / 2 - 10, 26, 20); K.circle(bx - 30, BY + cs / 2, 12, '#e03131'); K.text('TAP', bx - 30, BY - 6, 9, '#ffc9c9', 'center', 800);
+  for (let i = 0; i < S.n * S.n; i++) {
+    const x = bx + (i % S.n) * cs, y = BY + Math.floor(i / S.n) * cs;
+    g.fillStyle = (i + Math.floor(i / S.n)) % 2 ? 'rgba(255,255,255,.05)' : 'rgba(255,255,255,.09)'; g.fillRect(x, y, cs, cs);
+    S.spin[i] *= .75; pipe(x, y, S.m[i], S.wet.has(i), cs, S.spin[i]);
+  }
+  K.button({ x: 100, y: 556, w: 160, h: 44 }, 'New layout', { col: '#1971c2' });
+  if (S.mode === 'won') K.panel('WATER FLOWS!', [`Level ${level} in ${S.moves} turns`, 'Tap for the next level'], { accent: '#74c0fc' });
+}
+newGame();
+K.expose(() => S);
+K.run(() => {}, draw);
+}
+</script>
+</body>
+</html>

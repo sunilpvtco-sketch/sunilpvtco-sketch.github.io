@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Comet Breaker</title>
+<style>
+html,body{margin:0;height:100%;background:#0b1530;overflow:hidden;touch-action:none;user-select:none}
+canvas{display:block;margin:auto;width:min(100vw,56.25vh);height:min(100vh,177.78vw)}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Comet Breaker game"></canvas>
+<script src="../_kit/compat.js"></script>
+<script>
+{
+/** Tuning knobs. */
+const CFG = { lives: 3, ballSpeed: 330, speedPerLevel: 25, maxSpeed: 560, paddleW: 74, wideW: 120, powerTime: 10, dropChance: .14, cols: 8, rows: 7 };
+const W = 360, H = 640, BW = 40, BH = 18, GAP = 4, BX = 6, BY = 110, PY = 588;
+const ROWCOL = ['#ff5d73', '#ff9f43', '#ffd23f', '#3ddc97', '#4cc9f0', '#7b8cff', '#c77dff'];
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const dpr = Math.min(2, devicePixelRatio || 1); cv.width = W * dpr; cv.height = H * dpr; g.scale(dpr, dpr);
+let best = 0; try { best = +localStorage.getItem('cometBreakerBest') || 0 } catch (e) {}
+const S = { mode: 'title', t: 0, level: 1, bricks: [] };
+const keys = {};
+
+/** Level layouts: each returns hit points (0 = empty) for a cell. */
+const LAYOUTS = [
+  (r, c) => 1 + (r < 2 ? 1 : 0),
+  (r, c) => (r + c) % 2 ? 2 : 1,
+  (r, c) => Math.abs(c - 3.5) < r * .7 + .5 ? 1 + (r % 3 === 0 ? 1 : 0) : 0,
+  (r, c) => c === 0 || c === 7 || r === 0 ? 3 : (r + c) % 3 ? 1 : 0,
+  (r, c) => Math.abs(c - 3.5) + Math.abs(r - 3) < 4.2 ? 1 + (r % 2) : 0
+];
+function buildLevel() {
+  S.bricks = [];
+  const L = LAYOUTS[(S.level - 1) % LAYOUTS.length], bonus = Math.floor((S.level - 1) / LAYOUTS.length);
+  for (let r = 0; r < CFG.rows; r++) for (let c = 0; c < CFG.cols; c++) {
+    const hp = L(r, c); if (!hp) continue;
+    S.bricks.push({ x: BX + c * (BW + GAP), y: BY + r * (BH + GAP), hp: Math.min(4, hp + bonus), col: ROWCOL[r % ROWCOL.length] });
+  }
+}
+const speed = () => Math.min(CFG.maxSpeed, CFG.ballSpeed + (S.level - 1) * CFG.speedPerLevel);
+function newBall(stuck) { return { x: S.px, y: PY - 10, vx: 0, vy: 0, stuck, trail: [] } }
+function start() {
+  Object.assign(S, { mode: 'play', score: 0, lives: CFG.lives, level: 1, px: W / 2, wide: 0, drops: [], fx: [], shake: 0 });
+  buildLevel(); S.balls = [newBall(true)];
+}
+function launch() { for (const b of S.balls) if (b.stuck) { b.stuck = false; const a = -Math.PI / 2 + (Math.random() - .5) * .6; b.vx = Math.cos(a) * speed(); b.vy = Math.sin(a) * speed() } }
+const pw = () => S.wide > 0 ? CFG.wideW : CFG.paddleW;
+
+function update(dt) {
+  S.t += dt;
+  if (S.mode !== 'play') return;
+  const k = (keys.ArrowRight || keys.d ? 1 : 0) - (keys.ArrowLeft || keys.a ? 1 : 0);
+  if (k) S.px += k * 420 * dt;
+  S.px = Math.max(pw() / 2, Math.min(W - pw() / 2, S.px));
+  S.wide = Math.max(0, S.wide - dt); S.shake = Math.max(0, S.shake - dt);
+  for (const b of S.balls) {
+    if (b.stuck) { b.x = S.px; b.y = PY - 10; continue }
+    b.trail.push({ x: b.x, y: b.y }); if (b.trail.length > 8) b.trail.shift();
+    const steps = 3;
+    for (let s = 0; s < steps; s++) {
+      b.x += b.vx * dt / steps; b.y += b.vy * dt / steps;
+      if (b.x < 7) { b.x = 7; b.vx = Math.abs(b.vx) } if (b.x > W - 7) { b.x = W - 7; b.vx = -Math.abs(b.vx) }
+      if (b.y < 70) { b.y = 70; b.vy = Math.abs(b.vy) }
+      if (b.vy > 0 && b.y > PY - 7 && b.y < PY + 8 && Math.abs(b.x - S.px) < pw() / 2 + 6) {
+        const off = (b.x - S.px) / (pw() / 2), a = -Math.PI / 2 + off * 1.05;
+        b.vx = Math.cos(a) * speed(); b.vy = Math.sin(a) * speed(); b.y = PY - 8;
+      }
+      for (const br of S.bricks) {
+        if (br.hp <= 0) continue;
+        const nx = Math.max(br.x, Math.min(b.x, br.x + BW)), ny = Math.max(br.y, Math.min(b.y, br.y + BH));
+        if ((b.x - nx) ** 2 + (b.y - ny) ** 2 > 49) continue;
+        const ox = Math.min(b.x + 7 - br.x, br.x + BW - (b.x - 7)), oy = Math.min(b.y + 7 - br.y, br.y + BH - (b.y - 7));
+        if (ox < oy) b.vx = b.x < br.x + BW / 2 ? -Math.abs(b.vx) : Math.abs(b.vx); else b.vy = b.y < br.y + BH / 2 ? -Math.abs(b.vy) : Math.abs(b.vy);
+        br.hp--; S.score += 10;
+        if (br.hp <= 0) {
+          S.score += 15;
+          for (let i = 0; i < 10; i++) S.fx.push({ x: br.x + BW / 2, y: br.y + BH / 2, vx: (Math.random() - .5) * 260, vy: (Math.random() - .5) * 260, a: 1, col: br.col });
+          if (Math.random() < CFG.dropChance) S.drops.push({ x: br.x + BW / 2, y: br.y, k: ['W', 'M', '+'][Math.floor(Math.random() * 3)] });
+        }
+        break;
+      }
+    }
+    if (b.y > H + 20) b.dead = true;
+  }
+  S.balls = S.balls.filter(b => !b.dead);
+  if (!S.balls.length) {
+    S.lives--; S.shake = .35;
+    if (S.lives <= 0) { S.mode = 'over'; best = Math.max(best, S.score); try { localStorage.setItem('cometBreakerBest', best) } catch (e) {} return }
+    S.balls = [newBall(true)]; S.wide = 0;
+  }
+  for (const d of S.drops) {
+    d.y += 130 * dt;
+    if (d.y > PY - 10 && d.y < PY + 12 && Math.abs(d.x - S.px) < pw() / 2 + 10) {
+      d.dead = true;
+      if (d.k === 'W') S.wide = CFG.powerTime;
+      else if (d.k === '+') S.lives = Math.min(6, S.lives + 1);
+      else { const src = S.balls.find(b => !b.stuck) || S.balls[0]; for (const a of [-.5, .5]) { const sp = speed(); S.balls.push({ x: src.x, y: src.y, vx: Math.cos(-Math.PI / 2 + a) * sp, vy: Math.sin(-Math.PI / 2 + a) * sp, stuck: false, trail: [] }) } }
+    }
+  }
+  S.drops = S.drops.filter(d => !d.dead && d.y < H);
+  for (const p of S.fx) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 300 * dt; p.a -= dt * 1.5 }
+  S.fx = S.fx.filter(p => p.a > 0);
+  if (S.bricks.every(b => b.hp <= 0)) { S.level++; S.score += 250; buildLevel(); S.balls = [newBall(true)]; S.drops = []; S.flash = 1.6 }
+  S.flash = Math.max(0, (S.flash || 0) - dt);
+}
+
+/* ---------- input ---------- */
+addEventListener('keydown', e => { keys[e.key] = true; if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowUp') { if (S.mode !== 'play') start(); else launch() } });
+addEventListener('keyup', e => keys[e.key] = false);
+const gx = e => { const r = cv.getBoundingClientRect(); return (e.clientX - r.left) * W / r.width };
+cv.addEventListener('pointerdown', e => { if (S.mode !== 'play') { start(); return } S.px = gx(e); launch() });
+cv.addEventListener('pointermove', e => { if (S.mode === 'play' && (e.buttons || e.pointerType === 'mouse')) S.px = gx(e) });
+
+/* ---------- drawing ---------- */
+function bg() {
+  const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#101f4f'); gr.addColorStop(1, '#2a0f3f'); g.fillStyle = gr; g.fillRect(-10, -10, W + 20, H + 20);
+  for (let i = 0; i < 40; i++) { g.fillStyle = 'rgba(255,255,255,.5)'; g.fillRect((i * 97) % W, (i * 53 + S.t * 8 * (i % 3 + 1)) % H, 2, 2) }
+  g.fillStyle = 'rgba(255,170,90,.18)'; g.beginPath(); g.arc(300, 560, 120, 0, 7); g.fill();
+}
+function panel(title, lines) {
+  g.fillStyle = 'rgba(10,12,40,.86)'; g.beginPath(); g.roundRect(30, 250, 300, 240, 24); g.fill();
+  g.textAlign = 'center'; g.fillStyle = '#ffd23f'; g.font = '900 32px system-ui,sans-serif'; g.fillText(title, W / 2, 306);
+  g.fillStyle = '#fff'; g.font = '16px system-ui,sans-serif'; lines.forEach((l, i) => g.fillText(l, W / 2, 346 + i * 28));
+}
+function draw() {
+  g.save(); if (S.shake > 0) g.translate((Math.random() - .5) * 12 * S.shake, (Math.random() - .5) * 12 * S.shake);
+  bg();
+  if (S.mode === 'title' && !S.bricks.length) buildLevel();
+  for (const br of S.bricks) {
+    if (br.hp <= 0) continue;
+    g.fillStyle = br.col; g.globalAlpha = .45 + br.hp * .18; g.beginPath(); g.roundRect(br.x, br.y, BW, BH, 5); g.fill(); g.globalAlpha = 1;
+    g.fillStyle = 'rgba(255,255,255,.35)'; g.fillRect(br.x + 4, br.y + 3, BW - 8, 3);
+    if (br.hp > 1) { g.fillStyle = 'rgba(0,0,0,.35)'; g.font = '800 11px system-ui,sans-serif'; g.textAlign = 'center'; g.fillText(br.hp, br.x + BW / 2, br.y + 13) }
+  }
+  if (S.mode === 'play') {
+    for (const d of S.drops) { g.fillStyle = { W: '#4cc9f0', M: '#c77dff', '+': '#ff5d73' }[d.k]; g.beginPath(); g.roundRect(d.x - 14, d.y - 9, 28, 18, 9); g.fill(); g.fillStyle = '#0b1530'; g.font = '900 12px system-ui,sans-serif'; g.textAlign = 'center'; g.fillText(d.k, d.x, d.y + 4) }
+    g.fillStyle = S.wide > 0 ? '#4cc9f0' : '#f1f5ff'; g.beginPath(); g.roundRect(S.px - pw() / 2, PY, pw(), 12, 6); g.fill();
+    g.fillStyle = '#ff9f43'; g.fillRect(S.px - pw() / 2 + 6, PY + 4, 6, 4); g.fillRect(S.px + pw() / 2 - 12, PY + 4, 6, 4);
+    for (const b of S.balls) {
+      b.trail.forEach((p, i) => { g.fillStyle = `rgba(255,190,90,${i / 16})`; g.beginPath(); g.arc(p.x, p.y, 3 + i * .5, 0, 7); g.fill() });
+      g.fillStyle = '#fff6d6'; g.beginPath(); g.arc(b.x, b.y, 7, 0, 7); g.fill();
+      g.fillStyle = '#ffb347'; g.beginPath(); g.arc(b.x - 2, b.y - 2, 3, 0, 7); g.fill();
+    }
+    for (const p of S.fx) { g.globalAlpha = Math.max(0, p.a); g.fillStyle = p.col; g.fillRect(p.x - 2, p.y - 2, 4, 4) }
+    g.globalAlpha = 1;
+  }
+  g.restore();
+  if (S.mode === 'play') {
+    g.textAlign = 'left'; g.fillStyle = '#fff'; g.font = '800 20px system-ui,sans-serif'; g.fillText(S.score, 14, 36);
+    g.font = '600 12px system-ui,sans-serif'; g.fillStyle = '#b9c4ff'; g.fillText('LEVEL ' + S.level, 14, 54);
+    g.textAlign = 'right'; g.fillStyle = '#ff5d73'; g.font = '800 18px system-ui,sans-serif'; g.fillText('♥'.repeat(S.lives), W - 14, 38);
+    if (S.balls.some(b => b.stuck)) { g.textAlign = 'center'; g.fillStyle = '#fff'; g.font = '600 15px system-ui,sans-serif'; g.fillText('Tap or press Space to launch', W / 2, 540) }
+    if (S.flash > 0) { g.globalAlpha = Math.min(1, S.flash); g.textAlign = 'center'; g.fillStyle = '#ffd23f'; g.font = '900 34px system-ui,sans-serif'; g.fillText('LEVEL ' + S.level, W / 2, 330); g.globalAlpha = 1 }
+  }
+  if (S.mode === 'title') panel('COMET BREAKER', ['Bounce the comet, smash the bricks', 'Drag or ← → to move the paddle', 'W wide   M multi-ball   + life', 'Tap to start']);
+  if (S.mode === 'over') panel('GAME OVER', ['Score ' + S.score + '   Level ' + S.level, 'Best ' + best, '', 'Tap to play again']);
+}
+window.__state = S; // read-only hook for automated play tests
+let last = performance.now();
+function loop(now) { const dt = Math.min(.033, (now - last) / 1000); last = now; update(dt); draw(); requestAnimationFrame(loop) }
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

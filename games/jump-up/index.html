@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jump Up</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Jump Up — bounce ever higher on platforms. Tilt by holding left/right (or tilt keys). Springs launch you; crumbly ledges break. */
+const K = Kit({ id: 'jump-up', title: 'Jump Up', bg: '#fff9db' });
+const { g, W, H } = K;
+const GRAV = 1300, JUMP = 680, SPRING = 1050, MOVE = 320;
+const paper = (() => { const c = K.noise(W, H, '#fffbe6', 8), x = c.getContext('2d'); x.strokeStyle = 'rgba(77,171,247,.18)'; for (let y = 0; y < H; y += 20) { x.beginPath(); x.moveTo(0, y); x.lineTo(W, y); x.stroke() } for (let xx = 0; xx < W; xx += 20) { x.beginPath(); x.moveTo(xx, 0); x.lineTo(xx, H); x.stroke() } return c })();
+let S;
+function plat(y) { const r = Math.random(), hi = Math.max(0, -y) / 4000; return { x: K.rand(10, W - 80), y, w: 68, kind: r < .08 ? 'spring' : r < .18 + hi * .2 ? 'crumble' : r < .3 + hi * .2 ? 'move' : 'solid', vx: K.rand(40, 90) * (Math.random() < .5 ? -1 : 1), broken: false } }
+function newGame() { S = { p: { x: W / 2, y: 480, vy: -JUMP, vx: 0, face: 1 }, plats: [{ x: W / 2 - 40, y: 540, w: 80, kind: 'solid' }], top: 540, cam: 0, score: 0, mode: 'title' }; for (let y = 470; y > -200; y -= K.rand(60, 90)) S.plats.push(plat(y)); S.top = -200 }
+K.on('down', () => { if (S.mode === 'title') S.mode = 'play'; else if (S.mode === 'over') newGame() });
+const dir = () => (K.held('ArrowRight', 'd') ? 1 : 0) - (K.held('ArrowLeft', 'a') ? 1 : 0) + [...K.pointers.values()].reduce((a, p) => a + (p.x > W / 2 ? 1 : -1), 0);
+function update(dt) {
+  if (S.mode !== 'play') return; const p = S.p, d = K.clamp(dir(), -1, 1);
+  p.vx = K.lerp(p.vx, d * MOVE, .15); if (d) p.face = d; p.x += p.vx * dt; if (p.x < -16) p.x = W + 16; if (p.x > W + 16) p.x = -16;
+  const oy = p.y; p.vy += GRAV * dt; p.y += p.vy * dt;
+  for (const pl of S.plats) {
+    if (pl.kind === 'move') { pl.x += pl.vx * dt; if (pl.x < 0 || pl.x + pl.w > W) pl.vx *= -1 }
+    if (p.vy > 0 && !pl.broken && oy <= pl.y && p.y >= pl.y && p.x > pl.x - 10 && p.x < pl.x + pl.w + 10) {
+      if (pl.kind === 'crumble') { pl.broken = true; K.sfx('bad'); continue }
+      p.y = pl.y; p.vy = pl.kind === 'spring' ? -SPRING : -JUMP; K.sfx(pl.kind === 'spring' ? 'win' : 'jump');
+    }
+  }
+  const target = Math.min(S.cam, p.y - 260); S.cam = target; S.score = Math.max(S.score, Math.floor((480 - p.y) / 10));
+  while (S.top > S.cam - 100) { S.top -= K.rand(60, 95) + Math.min(40, S.score / 60); S.plats.push(plat(S.top)) }
+  S.plats = S.plats.filter(pl => pl.y < S.cam + H + 40);
+  if (p.y > S.cam + H + 40) { S.mode = 'over'; K.best(S.score); K.sfx('lose') }
+}
+function draw() {
+  g.drawImage(paper, 0, 0);
+  g.save(); g.translate(0, -S.cam);
+  for (const pl of S.plats) {
+    if (pl.broken) continue; const col = { solid: '#51cf66', spring: '#51cf66', crumble: '#c0915a', move: '#4dabf7' }[pl.kind];
+    K.rr(pl.x, pl.y, pl.w, 12, 6); g.fillStyle = col; g.fill(); g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 2; g.stroke();
+    if (pl.kind === 'crumble') { g.strokeStyle = '#7a4a20'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(pl.x + 20, pl.y); g.lineTo(pl.x + 26, pl.y + 12); g.moveTo(pl.x + 46, pl.y); g.lineTo(pl.x + 40, pl.y + 12); g.stroke() }
+    if (pl.kind === 'spring') { g.strokeStyle = '#868e96'; g.lineWidth = 3; g.beginPath(); for (let k = 0; k < 4; k++) g.lineTo(pl.x + 30 + (k % 2 ? 8 : -2), pl.y - k * 4); g.stroke(); K.rr(pl.x + 24, pl.y - 18, 20, 5, 2); g.fillStyle = '#e03131'; g.fill() }
+  }
+  const p = S.p; g.save(); g.translate(p.x, p.y); g.scale(p.face, 1);
+  K.rr(-14, -34, 28, 30, 10); g.fillStyle = '#fcc419'; g.fill(); g.strokeStyle = '#5c3a1e'; g.lineWidth = 2; g.stroke();
+  g.fillStyle = '#5c3a1e'; g.fillRect(-10, -6, 5, 7); g.fillRect(5, -6, 5, 7);
+  K.circle(5, -24, 5, '#fff'); K.circle(6.5, -24, 2.5, '#212529'); g.fillStyle = '#f08c00'; g.beginPath(); g.moveTo(12, -20); g.lineTo(20, -17); g.lineTo(12, -14); g.fill();
+  g.restore(); g.restore();
+  K.text(String(S.score), 16, 40, 30, '#343a40', 'left', 900, '"Comic Sans MS","Chalkboard SE",cursive'); K.text('Best ' + K.best(), 16, 62, 12, '#868e96', 'left', 700);
+  if (S.mode === 'title') K.panel('JUMP UP', ['Hold the left or right side to steer', 'Red springs launch you high', 'Brown ledges crumble!', 'Tap to start'], { accent: '#fcc419' });
+  if (S.mode === 'over') K.panel('YOU FELL!', [`Height ${S.score}`, 'Best ' + K.best(), 'Tap to jump again'], { accent: '#fcc419' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

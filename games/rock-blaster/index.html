@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rock Blaster</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Rock Blaster — rotate, thrust and blast drifting space rocks; big rocks split into smaller ones. Space wraps around. */
+const K = Kit({ id: 'rock-blaster', title: 'Rock Blaster', bg: '#04050d' });
+const { g, W, H } = K;
+const AH = 520, ROT = 4.2, THRUST = 240, DRAG = .6, BULLET = 460;
+const stars = [...Array(120)].map(() => [Math.random() * W, Math.random() * AH, Math.random()]);
+let S;
+function rock(x, y, size) { const n = 11, a = K.rand(0, 7), sp = K.rand(30, 70) * (4 - size) / 2; return { x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, size, r: [0, 12, 22, 34][size], rot: 0, vr: K.rand(-1, 1), shape: [...Array(n)].map(() => K.rand(.72, 1.1)) } }
+function wave() { for (let k = 0; k < 2 + S.level; k++) { let x, y; do { x = K.rand(0, W); y = K.rand(0, AH) } while (K.dist(x, y, S.ship.x, S.ship.y) < 120); S.rocks.push(rock(x, y, 3)) } }
+function newGame() { S = { ship: { x: W / 2, y: AH / 2, a: -Math.PI / 2, vx: 0, vy: 0, inv: 2 }, rocks: [], shots: [], score: 0, lives: 3, level: 1, mode: 'title', cool: 0 }; wave() }
+const BTN = { left: { x: 10, y: 548, w: 70, h: 70 }, right: { x: 88, y: 548, w: 70, h: 70 }, thrust: { x: 202, y: 548, w: 70, h: 70 }, fire: { x: 280, y: 548, w: 70, h: 70 } };
+const held = k => K.held(...{ left: ['ArrowLeft', 'a'], right: ['ArrowRight', 'd'], thrust: ['ArrowUp', 'w'], fire: [' '] }[k]) || [...K.pointers.values()].some(p => K.hit(BTN[k], p.x, p.y));
+K.on('down', () => { if (S.mode === 'title') S.mode = 'play'; else if (S.mode === 'over') newGame() });
+const wrap = o => { o.x = (o.x + W) % W; o.y = (o.y + AH) % AH };
+function update(dt) {
+  for (const s of stars) { s[1] += s[2] * 6 * dt; if (s[1] > AH) s[1] = 0 }
+  if (S.mode !== 'play') return;
+  const sh = S.ship; sh.inv = Math.max(0, sh.inv - dt); S.cool -= dt;
+  if (held('left')) sh.a -= ROT * dt; if (held('right')) sh.a += ROT * dt;
+  sh.thrust = held('thrust'); if (sh.thrust) { sh.vx += Math.cos(sh.a) * THRUST * dt; sh.vy += Math.sin(sh.a) * THRUST * dt; if (Math.random() < .5) K.fx.push({ x: sh.x - Math.cos(sh.a) * 14, y: sh.y - Math.sin(sh.a) * 14, vx: -Math.cos(sh.a) * 80 + K.rand(-30, 30), vy: -Math.sin(sh.a) * 80 + K.rand(-30, 30), a: .6, col: '#ffa94d', s: 3 }) }
+  sh.vx *= 1 - DRAG * dt; sh.vy *= 1 - DRAG * dt; sh.x += sh.vx * dt; sh.y += sh.vy * dt; wrap(sh);
+  if (held('fire') && S.cool <= 0) { S.cool = .2; S.shots.push({ x: sh.x + Math.cos(sh.a) * 16, y: sh.y + Math.sin(sh.a) * 16, vx: Math.cos(sh.a) * BULLET + sh.vx, vy: Math.sin(sh.a) * BULLET + sh.vy, life: 1 }); K.sfx('click') }
+  for (const b of S.shots) { b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt; wrap(b) }
+  for (const r of S.rocks) { r.x += r.vx * dt; r.y += r.vy * dt; r.rot += r.vr * dt; wrap(r) }
+  for (const b of S.shots) for (const r of S.rocks) if (!r.dead && b.life > 0 && K.dist(b.x, b.y, r.x, r.y) < r.r) {
+    b.life = 0; r.dead = true; S.score += [0, 100, 50, 20][r.size]; K.burst(r.x, r.y, '#ced4da', 10 + r.size * 4, 160); K.sfx('hit');
+    if (r.size > 1) for (let k = 0; k < 2; k++) S.rocks.push(rock(r.x, r.y, r.size - 1));
+  }
+  S.rocks = S.rocks.filter(r => !r.dead); S.shots = S.shots.filter(b => b.life > 0);
+  if (!sh.inv) for (const r of S.rocks) if (K.dist(sh.x, sh.y, r.x, r.y) < r.r + 10) {
+    S.lives--; K.burst(sh.x, sh.y, '#74c0fc', 30, 220); K.sfx('boom'); K.shake = .4;
+    if (S.lives <= 0) { S.mode = 'over'; K.best(S.score); return }
+    Object.assign(sh, { x: W / 2, y: AH / 2, vx: 0, vy: 0, inv: 2.5 }); break;
+  }
+  if (!S.rocks.length) { S.level++; S.score += 250; K.float('Wave ' + S.level, W / 2, AH / 2, '#74c0fc', 26); wave() }
+}
+function drawRock(r) {
+  g.save(); g.translate(r.x, r.y); g.rotate(r.rot);
+  g.beginPath(); r.shape.forEach((k, i) => { const a = i / r.shape.length * Math.PI * 2; g[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r.r * k, Math.sin(a) * r.r * k) }); g.closePath();
+  const gr = g.createRadialGradient(-r.r * .3, -r.r * .3, 2, 0, 0, r.r); gr.addColorStop(0, '#8d8f94'); gr.addColorStop(1, '#3d3f44'); g.fillStyle = gr; g.fill();
+  g.strokeStyle = '#a5a8ad'; g.lineWidth = 1.5; g.stroke();
+  for (let k = 0; k < r.size; k++) K.circle(Math.cos(k * 2.1) * r.r * .4, Math.sin(k * 2.1) * r.r * .4, r.r * .16, 'rgba(0,0,0,.25)');
+  g.restore();
+}
+function draw() {
+  g.fillStyle = '#04050d'; g.fillRect(0, 0, W, H);
+  const neb = g.createRadialGradient(260, 160, 10, 260, 160, 220); neb.addColorStop(0, 'rgba(120,60,200,.25)'); neb.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = neb; g.fillRect(0, 0, W, AH);
+  for (const [x, y, z] of stars) { g.fillStyle = `rgba(255,255,255,${z})`; g.fillRect(x, y, z * 2, z * 2) }
+  for (const r of S.rocks) drawRock(r);
+  for (const b of S.shots) K.circle(b.x, b.y, 2.5, '#ffe066');
+  const sh = S.ship;
+  if (S.mode !== 'over' && !(sh.inv && Math.floor(sh.inv * 10) % 2)) {
+    g.save(); g.translate(sh.x, sh.y); g.rotate(sh.a);
+    if (sh.thrust) { g.fillStyle = '#ff922b'; g.beginPath(); g.moveTo(-10, -5); g.lineTo(-20 - Math.random() * 8, 0); g.lineTo(-10, 5); g.fill() }
+    g.fillStyle = '#e7f5ff'; g.beginPath(); g.moveTo(16, 0); g.lineTo(-10, -10); g.lineTo(-6, 0); g.lineTo(-10, 10); g.closePath(); g.fill(); g.strokeStyle = '#4dabf7'; g.lineWidth = 2; g.stroke();
+    K.circle(3, 0, 3.5, '#4dabf7'); g.restore();
+  }
+  K.text(`Score ${S.score}`, 12, 28, 16, '#fff', 'left', 800); K.text('Wave ' + S.level, W / 2, 28, 14, '#74c0fc', 'center', 800); K.text('▲'.repeat(Math.max(0, S.lives)), W - 12, 28, 16, '#e7f5ff', 'right', 800);
+  g.fillStyle = 'rgba(20,24,40,.95)'; g.fillRect(0, AH, W, H - AH); g.fillStyle = '#4dabf7'; g.fillRect(0, AH, W, 2);
+  for (const [k, lab, col] of [['left', '⟲', '#495057'], ['right', '⟳', '#495057'], ['thrust', 'GO', '#e8590c'], ['fire', 'FIRE', '#c92a2a']]) K.button(BTN[k], lab, { col, on: held(k), size: k === 'left' || k === 'right' ? 26 : 15 });
+  K.text('Best ' + K.best(), W / 2, AH + 18, 11, '#748ffc', 'center', 700);
+  if (S.mode === 'title') K.panel('ROCK BLASTER', ['⟲ ⟳ rotate · GO thrust · FIRE', 'Keys: arrows + Space', 'Big rocks split into smaller ones', 'Tap to launch']);
+  if (S.mode === 'over') K.panel('SHIP LOST', [`Score ${S.score} · Wave ${S.level}`, 'Best ' + K.best(), 'Tap to fly again']);
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

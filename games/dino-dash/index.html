@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dino Dash</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#1f1a14;overflow:hidden;touch-action:none}
+canvas{display:block;margin:0 auto;height:100%;max-width:100%;aspect-ratio:9/16;object-fit:contain}
+</style>
+</head>
+<body>
+<canvas id="c" width="360" height="640" aria-label="Dino Racer game"></canvas>
+<script src="../_kit/compat.js"></script>
+<script>
+{
+/** Tuning knobs — all gameplay values live here. */
+const CFG = {
+  lanes: 3, startSpeed: 260, maxSpeed: 720, accel: 9,
+  spawnGap: [0.55, 1.15], boneChance: 0.35, laneSwitchTime: 0.12
+};
+const W = 360, H = 640, ROAD_X = 40, ROAD_W = 280, LANE_W = ROAD_W / CFG.lanes;
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+let best = 0; try { best = +localStorage.getItem('dinoDashBest') || 0 } catch (e) {}
+
+const S = { mode: 'title', lane: 1, x: laneX(1), speed: CFG.startSpeed, dist: 0, bones: 0,
+  obs: [], spawnT: 0.6, roadY: 0, shake: 0, t: 0, dust: [] };
+
+function laneX(l) { return ROAD_X + LANE_W * l + LANE_W / 2 }
+function reset() {
+  Object.assign(S, { mode: 'play', lane: 1, x: laneX(1), speed: CFG.startSpeed, dist: 0, bones: 0,
+    obs: [], spawnT: 0.6, shake: 0, dust: [] });
+}
+function score() { return Math.floor(S.dist / 10) + S.bones * 25 }
+function move(d) {
+  if (S.mode !== 'play') { reset(); return }
+  S.lane = Math.max(0, Math.min(CFG.lanes - 1, S.lane + d));
+}
+
+addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft' || e.key === 'a') move(-1);
+  else if (e.key === 'ArrowRight' || e.key === 'd') move(1);
+  else if (e.key === ' ' || e.key === 'Enter') { if (S.mode !== 'play') reset() }
+});
+cv.addEventListener('pointerdown', e => {
+  const r = cv.getBoundingClientRect();
+  move((e.clientX - r.left) / r.width < 0.5 ? -1 : 1);
+});
+
+function spawn() {
+  const lane = Math.floor(Math.random() * CFG.lanes);
+  const kind = Math.random() < CFG.boneChance ? 'bone' : (Math.random() < 0.5 ? 'cactus' : 'rock');
+  S.obs.push({ lane, x: laneX(lane), y: -60, kind });
+  if (kind !== 'bone' && Math.random() < 0.3 + S.speed / 2000) {
+    const l2 = (lane + 1 + Math.floor(Math.random() * 2)) % CFG.lanes;
+    S.obs.push({ lane: l2, x: laneX(l2), y: -60 - 40, kind: 'rock' });
+  }
+}
+
+function update(dt) {
+  S.t += dt;
+  S.roadY = (S.roadY + S.speed * dt) % 80;
+  if (S.mode !== 'play') return;
+  S.speed = Math.min(CFG.maxSpeed, S.speed + CFG.accel * dt);
+  S.dist += S.speed * dt;
+  S.x += (laneX(S.lane) - S.x) * Math.min(1, dt / CFG.laneSwitchTime);
+  S.spawnT -= dt;
+  if (S.spawnT <= 0) {
+    spawn();
+    const k = CFG.startSpeed / S.speed;
+    S.spawnT = (CFG.spawnGap[0] + Math.random() * (CFG.spawnGap[1] - CFG.spawnGap[0])) * Math.max(0.55, k);
+  }
+  const py = H - 130;
+  for (const o of S.obs) {
+    o.y += S.speed * dt;
+    if (!o.hit && Math.abs(o.x - S.x) < 34 && Math.abs(o.y - py) < 40) {
+      o.hit = true;
+      if (o.kind === 'bone') { S.bones++; o.gone = true }
+      else { crash() }
+    }
+  }
+  S.obs = S.obs.filter(o => o.y < H + 80 && !o.gone);
+  if (Math.random() < 0.6) S.dust.push({ x: S.x + (Math.random() * 30 - 15), y: py + 40, a: 1 });
+  for (const d of S.dust) { d.y += S.speed * dt * 0.6; d.a -= dt * 2 }
+  S.dust = S.dust.filter(d => d.a > 0);
+}
+function crash() {
+  S.mode = 'over'; S.shake = 0.4;
+  best = Math.max(best, score());
+  try { localStorage.setItem('dinoDashBest', best) } catch (e) {}
+}
+
+/* ---------- drawing ---------- */
+/* Surface grain texture, tiled over flat colour fields. */
+const grain = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'); const d = x.createImageData(128, 128); for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() < .5 ? 0 : 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = Math.random() * 34 } x.putImageData(d, 0, 0); for (let i = 0; i < 60; i++) { x.fillStyle = `rgba(0,0,0,${Math.random() * .06})`; x.beginPath(); x.ellipse(Math.random() * 128, Math.random() * 128, 4 + Math.random() * 12, 2 + Math.random() * 6, Math.random() * 3, 0, 7); x.fill() } return x.createPattern(c, 'repeat') })();
+
+function rr(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r) }
+function drawBg() {
+  g.fillStyle = '#f2c46d'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#e7a94e';
+  for (let i = 0; i < 14; i++) {
+    const y = ((i * 97 + S.roadY * 1.0) % (H + 40)) - 20;
+    g.fillRect(i % 2 ? 6 : 14, y, 14, 6); g.fillRect(i % 2 ? 336 : 326, y + 40, 16, 6);
+  }
+  g.fillStyle = '#5b5550'; g.fillRect(ROAD_X, 0, ROAD_W, H);
+  g.fillStyle = '#fff'; g.fillRect(ROAD_X - 6, 0, 6, H); g.fillRect(ROAD_X + ROAD_W, 0, 6, H);
+  g.fillStyle = '#f7e08a';
+  for (let l = 1; l < CFG.lanes; l++) for (let y = -80 + S.roadY; y < H; y += 80) g.fillRect(ROAD_X + LANE_W * l - 3, y, 6, 40);
+  g.save(); g.translate(0, S.roadY % 128 - 128); g.fillStyle = grain; g.fillRect(0, 0, W, H + 128); g.restore();
+  g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(ROAD_X, 0, 8, H); g.fillRect(ROAD_X + ROAD_W - 8, 0, 8, H);
+}
+function drawCactus(x, y) {
+  g.fillStyle = '#2f8a4a';
+  rr(x - 10, y - 30, 20, 60, 10); g.fill();
+  rr(x - 26, y - 14, 14, 26, 7); g.fill(); rr(x + 12, y - 22, 14, 24, 7); g.fill();
+  g.fillStyle = '#226b38'; g.fillRect(x - 2, y - 24, 3, 48);
+}
+function drawRock(x, y) {
+  g.fillStyle = '#8a8178'; g.beginPath(); g.ellipse(x, y, 26, 20, 0, 0, 7); g.fill();
+  g.fillStyle = '#a39a90'; g.beginPath(); g.ellipse(x - 6, y - 6, 12, 8, 0, 0, 7); g.fill();
+}
+function drawBone(x, y) {
+  g.save(); g.translate(x, y); g.rotate(Math.sin(S.t * 4) * 0.3);
+  g.fillStyle = '#fffaf0'; g.strokeStyle = '#c9b48a'; g.lineWidth = 2;
+  rr(-14, -4, 28, 8, 4); g.fill(); g.stroke();
+  for (const [a, b] of [[-14, -5], [-14, 5], [14, -5], [14, 5]]) { g.beginPath(); g.arc(a, b, 6, 0, 7); g.fill(); g.stroke() }
+  g.restore();
+}
+function drawKart(x, y) {
+  g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(x, y + 44, 30, 8, 0, 0, 7); g.fill();
+  g.fillStyle = '#222';
+  for (const [a, b] of [[-28, -26], [18, -26], [-28, 18], [18, 18]]) { rr(x + a, y + b, 10, 22, 3); g.fill() }
+  g.fillStyle = '#e8432e'; rr(x - 22, y - 34, 44, 76, 14); g.fill();
+  g.fillStyle = '#ffcf3d'; rr(x - 22, y + 8, 44, 8, 3); g.fill();
+  g.fillStyle = '#ffffff'; g.font = 'bold 14px sans-serif'; g.textAlign = 'center'; g.fillText('7', x, y + 34);
+  // dino rider (seen from above-back)
+  g.fillStyle = '#4fb35b'; g.beginPath(); g.ellipse(x, y - 4, 14, 16, 0, 0, 7); g.fill();
+  g.beginPath(); g.ellipse(x, y - 26, 12, 14, 0, 0, 7); g.fill();
+  g.fillStyle = '#3a9147'; for (let i = 0; i < 3; i++) { g.beginPath(); g.moveTo(x - 4, y - 14 + i * 9); g.lineTo(x, y - 22 + i * 9); g.lineTo(x + 4, y - 14 + i * 9); g.fill() }
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(x - 5, y - 32, 4, 0, 7); g.arc(x + 5, y - 32, 4, 0, 7); g.fill();
+  g.fillStyle = '#111'; g.beginPath(); g.arc(x - 5, y - 33, 2, 0, 7); g.arc(x + 5, y - 33, 2, 0, 7); g.fill();
+  g.fillStyle = '#4fb35b'; rr(x - 24, y - 12, 10, 6, 3); g.fill(); rr(x + 14, y - 12, 10, 6, 3); g.fill();
+}
+function hud() {
+  g.fillStyle = 'rgba(31,26,20,.75)'; rr(10, 10, 340, 44, 12); g.fill();
+  g.fillStyle = '#fff'; g.font = 'bold 18px sans-serif'; g.textAlign = 'left';
+  g.fillText('Score ' + score(), 24, 39);
+  g.textAlign = 'right'; g.fillText('Bones ' + S.bones + '   ' + Math.round(S.speed / 4) + ' km/h', 336, 39);
+}
+function panel(title, lines) {
+  g.fillStyle = 'rgba(31,26,20,.82)'; rr(30, 190, 300, 240, 20); g.fill();
+  g.textAlign = 'center'; g.fillStyle = '#ffcf3d'; g.font = 'bold 36px sans-serif'; g.fillText(title, 180, 248);
+  g.fillStyle = '#fff'; g.font = '17px sans-serif';
+  lines.forEach((l, i) => g.fillText(l, 180, 290 + i * 28));
+}
+function draw() {
+  g.save();
+  if (S.shake > 0) g.translate((Math.random() - .5) * 12 * S.shake, (Math.random() - .5) * 12 * S.shake);
+  drawBg();
+  for (const o of S.obs) (o.kind === 'cactus' ? drawCactus : o.kind === 'rock' ? drawRock : drawBone)(o.x, o.y);
+  for (const d of S.dust) { g.fillStyle = `rgba(240,220,180,${d.a})`; g.beginPath(); g.arc(d.x, d.y, 5, 0, 7); g.fill() }
+  drawKart(S.x, H - 130);
+  g.restore();
+  if (S.mode === 'play') hud();
+  else if (S.mode === 'title') panel('DINO DASH', ['Dodge cactus and rocks', 'Grab bones for +25', '← → or tap left / right', 'Tap or press Space to start']);
+  else panel('CRASH!', ['Score ' + score() + '   Bones ' + S.bones, 'Best ' + best, '', 'Tap or press Space to race again']);
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  S.shake = Math.max(0, S.shake - dt);
+  update(dt); draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fruit Slice</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Fruit Slice — swipe to slice the fruit flying up. Slice several at once for a combo. Never slice a bomb; miss 3 fruit and it's over. */
+const K = Kit({ id: 'fruit-slice', title: 'Fruit Slice', bg: '#3b2414' });
+const { g, W, H } = K;
+const FRUITS = [['watermelon', '#2f9e44', '#ff6b6b', 30], ['orange', '#fd7e14', '#ffc078', 22], ['apple', '#e03131', '#fff3bf', 22], ['lemon', '#fcc419', '#fff9db', 20], ['kiwi', '#8a5a2b', '#94d82d', 19], ['plum', '#862e9c', '#e599f7', 20]];
+const board = K.wood(W, H, '#8a5a2b', '#3b2412', 90, true);
+let S;
+function newGame() { S = { items: [], halves: [], trail: [], score: 0, misses: 0, mode: 'title', spawn: 1, combo: 0, comboT: 0 } }
+function spawn() {
+  const n = K.ri(1, 2 + Math.min(3, Math.floor(S.score / 100)));
+  for (let i = 0; i < n; i++) {
+    const bomb = Math.random() < .12 + Math.min(.1, S.score / 3000), f = K.pick(FRUITS), x = K.rand(60, W - 60);
+    S.items.push({ x, y: H + 30, vx: (W / 2 - x) * K.rand(.4, .9), vy: -K.rand(620, 780), r: bomb ? 20 : f[3], f, bomb, rot: 0, vr: K.rand(-3, 3) });
+  }
+  K.sfx('pop');
+}
+function slice(it, ang) {
+  it.cut = true;
+  if (it.bomb) { S.mode = 'over'; K.shake = .7; K.burst(it.x, it.y, '#ffd43b', 50, 400); K.sfx('boom'); K.best(S.score); return }
+  S.score += 10; S.combo++; S.comboT = .25; K.sfx('hit'); K.burst(it.x, it.y, it.f[2], 16, 220);
+  for (const s of [-1, 1]) S.halves.push({ x: it.x, y: it.y, vx: it.vx + Math.cos(ang + Math.PI / 2) * 80 * s, vy: it.vy * .3 - 80, r: it.r, f: it.f, rot: ang, vr: s * 4, side: s, life: 2 });
+  S.splats = S.splats || []; S.splats.push({ x: it.x, y: it.y, col: it.f[2], a: .5, r: it.r * 1.4 });
+}
+let last = null;
+K.on('down', (x, y) => { if (S.mode === 'title') { S.mode = 'play'; return } if (S.mode === 'over') { newGame(); S.mode = 'play'; return } last = { x, y } });
+K.on('move', (x, y, down) => {
+  if (!down || S.mode !== 'play' || !last) return;
+  S.trail.push({ x, y, t: .2 }); const dx = x - last.x, dy = y - last.y, len = Math.hypot(dx, dy);
+  if (len > 4) for (const it of S.items) if (!it.cut) { const t = K.clamp(((it.x - last.x) * dx + (it.y - last.y) * dy) / (len * len), 0, 1); if (K.dist(last.x + dx * t, last.y + dy * t, it.x, it.y) < it.r + 6 && len > 6) slice(it, Math.atan2(dy, dx)) }
+  last = { x, y };
+});
+K.on('up', () => last = null);
+function update(dt) {
+  S.trail.forEach(p => p.t -= dt); S.trail = S.trail.filter(p => p.t > 0);
+  if (S.splats) { S.splats.forEach(s => s.a -= dt * .15); S.splats = S.splats.filter(s => s.a > 0) }
+  for (const h of S.halves) { h.vy += 900 * dt; h.x += h.vx * dt; h.y += h.vy * dt; h.rot += h.vr * dt; h.life -= dt } S.halves = S.halves.filter(h => h.life > 0 && h.y < H + 60);
+  if (S.comboT > 0) { S.comboT -= dt; if (S.comboT <= 0) { if (S.combo >= 3) { S.score += S.combo * 10; K.float(`${S.combo} fruit combo! +${S.combo * 10}`, W / 2, 260, '#ffd43b', 22); K.sfx('coin') } S.combo = 0 } }
+  if (S.mode !== 'play') return;
+  S.spawn -= dt; if (S.spawn <= 0) { spawn(); S.spawn = K.rand(.9, 1.6) - Math.min(.5, S.score / 1000) }
+  for (const it of S.items) { it.vy += 900 * dt; it.x += it.vx * dt; it.y += it.vy * dt; it.rot += it.vr * dt; if (!it.cut && !it.bomb && it.vy > 0 && it.y > H + 40) { it.gone = true; S.misses++; K.sfx('bad'); if (S.misses >= 3) { S.mode = 'over'; K.best(S.score) } } }
+  S.items = S.items.filter(it => !it.cut && !it.gone && it.y < H + 60);
+}
+function fruit(x, y, r, f, rot, half) {
+  g.save(); g.translate(x, y); g.rotate(rot);
+  if (half) { g.beginPath(); g.arc(0, 0, r, half > 0 ? 0 : Math.PI, half > 0 ? Math.PI : Math.PI * 2); g.closePath(); g.clip() }
+  K.circle(0, 0, r, f[1]);
+  if (f[0] === 'watermelon') { g.strokeStyle = '#2b8a3e'; g.lineWidth = 3; for (let k = -2; k <= 2; k++) { g.beginPath(); g.ellipse(k * 7, 0, 3, r, 0, 0, 7); g.stroke() } }
+  if (half) { K.circle(0, 0, r * .86, f[2]); if (f[0] === 'watermelon' || f[0] === 'kiwi') for (let k = 0; k < 8; k++) K.circle(Math.cos(k) * r * .5, Math.sin(k) * r * .5 * (half > 0 ? 1 : -1), 2, '#212529') }
+  else { K.circle(-r * .35, -r * .35, r * .25, 'rgba(255,255,255,.35)'); if (f[0] === 'apple') { g.fillStyle = '#5c3a1e'; g.fillRect(-1.5, -r - 6, 3, 8); g.fillStyle = '#40c057'; g.beginPath(); g.ellipse(6, -r - 3, 6, 3, -.5, 0, 7); g.fill() } }
+  g.restore();
+}
+function draw() {
+  g.drawImage(board, 0, 0); K.vignette(.5);
+  if (S.splats) for (const s of S.splats) { g.globalAlpha = s.a; K.circle(s.x, s.y, s.r, s.col); g.globalAlpha = 1 }
+  for (const it of S.items) {
+    if (it.bomb) { g.save(); g.translate(it.x, it.y); g.rotate(it.rot); K.circle(0, 0, 20, '#212529'); K.circle(-6, -6, 5, '#495057'); g.strokeStyle = '#8a5a2b'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, -20); g.quadraticCurveTo(8, -30, 4, -36); g.stroke(); K.circle(4, -37, 4 + Math.random() * 3, '#ffd43b'); g.restore() }
+    else fruit(it.x, it.y, it.r, it.f, it.rot, 0);
+  }
+  for (const h of S.halves) fruit(h.x, h.y, h.r, h.f, h.rot, h.side);
+  if (S.trail.length > 1) { g.lineCap = 'round'; for (let i = 1; i < S.trail.length; i++) { g.strokeStyle = `rgba(255,255,255,${S.trail[i].t * 4})`; g.lineWidth = 2 + i * .6; g.beginPath(); g.moveTo(S.trail[i - 1].x, S.trail[i - 1].y); g.lineTo(S.trail[i].x, S.trail[i].y); g.stroke() } }
+  K.text(String(S.score), 16, 44, 34, '#ffd43b', 'left', 900); K.text('Best ' + K.best(), 16, 66, 12, '#f1e3c4', 'left', 700);
+  for (let k = 0; k < 3; k++) K.text('✕', W - 24 - k * 26, 44, 24, k < S.misses ? '#ff6b6b' : 'rgba(255,255,255,.25)', 'center', 900);
+  if (S.mode === 'title') K.panel('FRUIT SLICE', ['Swipe through the fruit', 'Slice 3+ in one swipe for a combo', 'Never slice a bomb!', 'Tap to start']);
+  if (S.mode === 'over') K.panel(S.misses >= 3 ? 'TOO MANY MISSES' : 'BOOM!', [`Score ${S.score}`, 'Best ' + K.best(), 'Tap to play again'], { accent: '#ff8787' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

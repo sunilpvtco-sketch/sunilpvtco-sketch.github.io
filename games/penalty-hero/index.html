@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Penalty Hero</title>
+<style>
+html,body{margin:0;height:100%;background:#0d3b1f;overflow:hidden;touch-action:none;user-select:none}
+canvas{display:block;margin:auto;width:min(100vw,56.25vh);height:min(100vh,177.78vw)}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Penalty Hero game"></canvas>
+<script src="../_kit/compat.js"></script>
+<script>
+{
+/** Tuning knobs. */
+const CFG = { misses: 3, aimSpeed: 2.3, powerSpeed: 1.7, flight: .62, keeperBase: .45, keeperPerGoal: .035, keeperMax: .85, keeperSpeed: 260 };
+const W = 360, H = 640, GL = 50, GR = 310, GT = 150, GB = 262, BALL = { x: 180, y: 560 };
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const dpr = Math.min(2, devicePixelRatio || 1); cv.width = W * dpr; cv.height = H * dpr; g.scale(dpr, dpr);
+let best = 0; try { best = +localStorage.getItem('penaltyHeroBest') || 0 } catch (e) {}
+const S = { mode: 'title', t: 0 };
+
+function start() { Object.assign(S, { mode: 'play', goals: 0, missed: 0, streak: 0, score: 0, crowd: 0 }); newShot() }
+function newShot() {
+  Object.assign(S, { phase: 'aim', pt: Math.random() * 6, aimX: W / 2, power: 0, ball: { ...BALL, s: 1, h: 0 }, kx: W / 2, ky: GB - 36, kdive: 0, ktarget: W / 2, msg: '', msgT: 0, fly: 0, react: 0 });
+}
+const skill = () => Math.min(CFG.keeperMax, CFG.keeperBase + S.goals * CFG.keeperPerGoal);
+function tap() {
+  if (S.mode !== 'play') { start(); return }
+  if (S.phase === 'aim') { S.phase = 'power'; S.pt = 0 }
+  else if (S.phase === 'power') shoot();
+}
+function shoot() {
+  S.phase = 'fly'; S.fly = 0;
+  // power 0..1 maps to height: low = along the ground, high = top corner, too high = over the bar
+  S.tx = S.aimX; S.ty = GB - 14 - S.power * (GB - GT + 4);
+  S.react = .14 + Math.random() * .1;
+  const guessRight = Math.random() < skill();
+  const side = guessRight ? S.tx : W / 2 + (W / 2 - S.tx) * (Math.random() * .6 + .4);
+  S.ktarget = Math.max(GL + 20, Math.min(GR - 20, side + (Math.random() - .5) * 30));
+  S.kHigh = S.ty < GT + 55;
+}
+function result(goal, text) {
+  S.phase = 'result'; S.msg = text; S.msgT = 1.5;
+  if (goal) { S.goals++; S.streak++; const corner = (S.tx < GL + 55 || S.tx > GR - 55) && S.ty < GT + 50; S.score += 100 + (corner ? 100 : 0) + S.streak * 20; if (corner) S.msg = 'TOP BINS!'; S.crowd = 1.4 }
+  else { S.missed++; S.streak = 0 }
+}
+function update(dt) {
+  S.t += dt;
+  if (S.mode !== 'play') return;
+  S.crowd = Math.max(0, S.crowd - dt);
+  if (S.phase === 'aim') { S.pt += dt * CFG.aimSpeed * (1 + S.goals * .04); S.aimX = W / 2 + Math.sin(S.pt) * 150; S.kx = W / 2 + Math.sin(S.t * 1.7) * 14 }
+  if (S.phase === 'power') { S.pt += dt * CFG.powerSpeed * (1 + S.goals * .04); S.power = (1 - Math.cos(S.pt * Math.PI)) / 2 * 1.08 }
+  if (S.phase === 'fly') {
+    S.fly += dt / CFG.flight;
+    const f = Math.min(1, S.fly), e = 1 - (1 - f) ** 2;
+    const b = S.ball; b.x = BALL.x + (S.tx - BALL.x) * e; b.y = BALL.y + (S.ty - BALL.y) * e; b.s = 1 - .55 * e;
+    if (S.fly * CFG.flight > S.react) {
+      const d = S.ktarget - S.kx, step = CFG.keeperSpeed * dt;
+      S.kx += Math.max(-step, Math.min(step, d)); S.kdive = Math.max(-1, Math.min(1, (S.kx - W / 2) / 90));
+      if (S.kHigh) S.ky = Math.max(GB - 70, S.ky - 90 * dt);
+    }
+    if (f >= 1) {
+      const inside = S.tx > GL + 6 && S.tx < GR - 6 && S.ty > GT + 4;
+      const reach = Math.abs(S.tx - S.kx) < 34 + Math.abs(S.kdive) * 10 && S.ty > S.ky - 34;
+      if (!inside) result(false, S.ty <= GT + 4 ? 'OVER THE BAR' : 'WIDE!');
+      else if (reach) result(false, 'SAVED!');
+      else result(true, 'GOAL!');
+    }
+  }
+  if (S.phase === 'result') {
+    S.msgT -= dt;
+    if (S.msgT <= 0) {
+      if (S.missed >= CFG.misses) { S.mode = 'over'; best = Math.max(best, S.score); try { localStorage.setItem('penaltyHeroBest', best) } catch (e) {} }
+      else newShot();
+    }
+  }
+}
+addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); tap() } });
+cv.addEventListener('pointerdown', tap);
+
+/* ---------- drawing ---------- */
+/* Surface grain texture, tiled over flat colour fields. */
+const grain = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'); const d = x.createImageData(128, 128); for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() < .5 ? 0 : 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = Math.random() * 34 } x.putImageData(d, 0, 0); for (let i = 0; i < 60; i++) { x.fillStyle = `rgba(0,0,0,${Math.random() * .06})`; x.beginPath(); x.ellipse(Math.random() * 128, Math.random() * 128, 4 + Math.random() * 12, 2 + Math.random() * 6, Math.random() * 3, 0, 7); x.fill() } return x.createPattern(c, 'repeat') })();
+
+function pitch() {
+  g.fillStyle = '#1b2a4a'; g.fillRect(0, 0, W, 120);
+  for (let i = 0; i < 60; i++) { const c = ['#ff5d73', '#ffd23f', '#fff', '#4cc9f0'][i % 4]; g.fillStyle = c; g.globalAlpha = .55; g.beginPath(); g.arc((i * 37) % W + 6, 30 + (i % 5) * 16 + (S.crowd > 0 ? Math.sin(S.t * 20 + i) * 4 : 0), 5, 0, 7); g.fill() }
+  g.globalAlpha = 1;
+  g.fillStyle = '#e9edf5'; g.fillRect(0, 108, W, 14);
+  g.fillStyle = '#ff5d73'; g.font = '900 10px system-ui,sans-serif'; g.textAlign = 'center'; for (let x = 40; x < W; x += 90) g.fillText('PENALTY HERO', x, 119);
+  for (let i = 0; i < 10; i++) { g.fillStyle = i % 2 ? '#2f9e44' : '#37b24d'; g.fillRect(0, 122 + i * 52, W, 52) }
+  g.fillStyle = grain; g.fillRect(0, 122, W, H - 122); g.fillStyle = 'rgba(255,255,255,.04)'; for (let i = 0; i < 160; i++) g.fillRect((i * 53) % W, 122 + (i * 97) % (H - 122), 1, 4);
+  g.strokeStyle = 'rgba(255,255,255,.8)'; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(0, GB); g.lineTo(W, GB); g.stroke();
+  g.strokeRect(20, GB, 320, 130); g.beginPath(); g.arc(BALL.x, BALL.y, 4, 0, 7); g.fillStyle = '#fff'; g.fill();
+  g.beginPath(); g.arc(180, 392, 60, .25, Math.PI - .25); g.stroke();
+}
+function goal() {
+  g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(GL, GT, GR - GL, GB - GT);
+  g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 1;
+  for (let x = GL; x <= GR; x += 13) { g.beginPath(); g.moveTo(x, GT); g.lineTo(x, GB); g.stroke() }
+  for (let y = GT; y <= GB; y += 13) { g.beginPath(); g.moveTo(GL, y); g.lineTo(GR, y); g.stroke() }
+  g.strokeStyle = '#fff'; g.lineWidth = 7; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(GL, GB); g.lineTo(GL, GT); g.lineTo(GR, GT); g.lineTo(GR, GB); g.stroke(); g.lineCap = 'butt';
+}
+function keeper() {
+  g.save(); g.translate(S.kx, S.ky); g.rotate(S.kdive * .9);
+  g.fillStyle = '#ffd23f'; g.beginPath(); g.roundRect(-13, -18, 26, 34, 8); g.fill();
+  g.fillStyle = '#222'; g.fillRect(-11, 14, 9, 16); g.fillRect(2, 14, 9, 16);
+  g.fillStyle = '#f1c27d'; g.beginPath(); g.arc(0, -27, 10, 0, 7); g.fill();
+  g.fillStyle = '#3b2a1a'; g.beginPath(); g.arc(0, -31, 10, Math.PI, 0); g.fill();
+  g.strokeStyle = '#ffd23f'; g.lineWidth = 7; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(-12, -12); g.lineTo(-30, -30 - Math.abs(S.kdive) * 6); g.moveTo(12, -12); g.lineTo(30, -30 - Math.abs(S.kdive) * 6); g.stroke();
+  g.fillStyle = '#4cc9f0'; g.beginPath(); g.arc(-31, -32 - Math.abs(S.kdive) * 6, 6, 0, 7); g.arc(31, -32 - Math.abs(S.kdive) * 6, 6, 0, 7); g.fill();
+  g.restore(); g.lineCap = 'butt';
+}
+function ball(b) {
+  const r = 13 * b.s;
+  g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(b.x, BALL.y + (b.y - BALL.y) * .2 + 12 * b.s + (S.phase === 'fly' ? (BALL.y - b.y) * .0 : 0), r, r * .35, 0, 0, 7); g.fill();
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(b.x, b.y, r, 0, 7); g.fill();
+  g.fillStyle = '#222'; g.beginPath();
+  for (let i = 0; i < 5; i++) { const a = i * 1.2566 + S.t * (S.phase === 'fly' ? 12 : 0); g.moveTo(b.x + Math.cos(a) * r * .55 + r * .18, b.y + Math.sin(a) * r * .55); g.arc(b.x + Math.cos(a) * r * .55, b.y + Math.sin(a) * r * .55, r * .18, 0, 7) }
+  g.fill();
+}
+function panel(title, lines) {
+  g.fillStyle = 'rgba(10,30,18,.88)'; g.beginPath(); g.roundRect(30, 250, 300, 250, 24); g.fill();
+  g.textAlign = 'center'; g.fillStyle = '#ffd23f'; g.font = '900 32px system-ui,sans-serif'; g.fillText(title, W / 2, 306);
+  g.fillStyle = '#fff'; g.font = '16px system-ui,sans-serif'; lines.forEach((l, i) => g.fillText(l, W / 2, 346 + i * 28));
+}
+function draw() {
+  pitch(); goal();
+  if (S.mode === 'play') {
+    keeper();
+    if (S.phase === 'aim' || S.phase === 'power') {
+      g.strokeStyle = 'rgba(255,255,255,.85)'; g.setLineDash([8, 8]); g.lineWidth = 3;
+      g.beginPath(); g.moveTo(BALL.x, BALL.y - 16); g.lineTo(S.aimX, GB - 14 - (S.phase === 'power' ? S.power * (GB - GT + 4) : 0)); g.stroke(); g.setLineDash([]);
+      g.fillStyle = '#ff5d73'; g.beginPath(); g.arc(S.aimX, GB - 14 - (S.phase === 'power' ? S.power * (GB - GT + 4) : 0), 8, 0, 7); g.fill();
+    }
+    ball(S.ball);
+    if (S.phase === 'power' || S.phase === 'aim') {
+      g.fillStyle = 'rgba(0,0,0,.4)'; g.beginPath(); g.roundRect(320, 420, 22, 160, 11); g.fill();
+      const gr = g.createLinearGradient(0, 580, 0, 420); gr.addColorStop(0, '#3ddc97'); gr.addColorStop(.75, '#ffd23f'); gr.addColorStop(.93, '#ff5d73'); g.fillStyle = gr;
+      const p = Math.min(1, S.power); g.beginPath(); g.roundRect(322, 578 - 156 * p, 18, 156 * p, 9); g.fill();
+      g.textAlign = 'center'; g.fillStyle = '#fff'; g.font = '700 14px system-ui,sans-serif';
+      g.fillText(S.phase === 'aim' ? 'Tap to pick your spot' : 'Tap to set the height', W / 2, 620);
+    }
+    g.textAlign = 'left'; g.fillStyle = '#fff'; g.font = '800 22px system-ui,sans-serif'; g.fillText(S.score, 14, 154 - 120);
+    g.font = '600 12px system-ui,sans-serif'; g.fillText('GOALS ' + S.goals + (S.streak > 1 ? '   STREAK ' + S.streak : ''), 14, 54);
+    g.textAlign = 'right'; g.font = '800 16px system-ui,sans-serif';
+    for (let i = 0; i < CFG.misses; i++) { g.fillStyle = i < S.missed ? '#ff5d73' : 'rgba(255,255,255,.35)'; g.beginPath(); g.arc(W - 20 - i * 22, 36, 8, 0, 7); g.fill() }
+    if (S.phase === 'result') { g.textAlign = 'center'; g.fillStyle = S.msg.includes('GOAL') || S.msg.includes('BINS') ? '#ffd23f' : '#fff'; g.font = '900 46px system-ui,sans-serif'; g.strokeStyle = 'rgba(0,0,0,.5)'; g.lineWidth = 6; g.strokeText(S.msg, W / 2, 360); g.fillText(S.msg, W / 2, 360) }
+  } else { S.kx = W / 2; S.ky = GB - 36; S.kdive = 0; keeper(); ball({ ...BALL, s: 1 }) }
+  if (S.mode === 'title') panel('PENALTY HERO', ['Tap once to pick your spot', 'Tap again to set the height', 'Top corners score double', 'Tap to start']);
+  if (S.mode === 'over') panel('FULL TIME', ['Score ' + S.score + '   Goals ' + S.goals, 'Best ' + best, '', 'Tap to play again']);
+}
+window.__state = S; // read-only hook for automated play tests
+let last = performance.now();
+function loop(now) { const dt = Math.min(.05, (now - last) / 1000); last = now; update(dt); draw(); requestAnimationFrame(loop) }
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

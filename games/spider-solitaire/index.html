@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spider Solitaire</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Spider Solitaire — 10 columns, two packs. Build K→A runs in one suit to clear them. 1 or 2 suits. */
+const K = Kit({ id: 'spider-solitaire', title: 'Spider Solitaire', bg: '#0d3b2a' });
+const { g, W, H } = K, C = K.cards;
+const CW = 33, CH = 47, X0 = 4, GAP = 2.6, TOP = 96, DOWN = 6, UP = 15;
+const felt = K.felt(W, H, '#146b45');
+let suits = 1; try { suits = +localStorage.getItem('spider-suits') || 1 } catch (e) {}
+let S;
+function deal() {
+  const d = []; for (let k = 0; k < 8; k++) for (let r = 0; r < 13; r++) d.push({ s: suits === 1 ? 0 : (k % 2 ? 1 : 0), r, up: false });
+  K.shuffle(d);
+  const cols = [...Array(10)].map((_, i) => d.splice(0, i < 4 ? 6 : 5));
+  cols.forEach(c => c[c.length - 1].up = true);
+  S = { mode: 'play', cols, stock: d, done: 0, moves: 0, score: 500, undo: [], drag: null, t: 0 };
+}
+const cx = i => X0 + i * (CW + GAP);
+const cy = (col, k) => { let y = TOP; for (let i = 0; i < k; i++) y += col[i].up ? UP : DOWN; return y };
+const runFrom = (col, k) => { if (!col[k] || !col[k].up) return false; for (let i = k; i < col.length - 1; i++) if (col[i + 1].s !== col[i].s || col[i + 1].r !== col[i].r - 1) return false; return true };
+const fits = (cards, col) => !col.length || col[col.length - 1].r === cards[0].r + 1;
+const snap = () => JSON.stringify({ cols: S.cols, stock: S.stock, done: S.done, score: S.score });
+function after() {
+  for (const col of S.cols) {
+    if (col.length >= 13) { const t = col.slice(-13); if (t[0].r === 12 && runFrom(col, col.length - 13)) { col.splice(-13); S.done++; S.score += 100; K.sfx('win'); K.burst(W / 2, 300, '#ffd166', 30, 260) } }
+    if (col.length && !col[col.length - 1].up) col[col.length - 1].up = true;
+  }
+  if (S.done === 8) { S.mode = 'won'; K.best(S.score) }
+}
+function move(from, k, to) {
+  S.undo.push(snap()); const cards = S.cols[from].splice(k); S.cols[to].push(...cards); S.moves++; S.score--; K.sfx('card'); after();
+}
+function bestTarget(from, k) {
+  const cards = S.cols[from].slice(k); let empty = -1, any = -1;
+  for (let i = 0; i < 10; i++) {
+    if (i === from) continue; const col = S.cols[i];
+    if (!col.length) { if (empty < 0 && k > 0) empty = i; continue }
+    const t = col[col.length - 1];
+    if (t.r === cards[0].r + 1) { if (t.s === cards[0].s) return i; if (any < 0) any = i }
+  }
+  return any >= 0 ? any : empty;
+}
+function dealRow() {
+  if (!S.stock.length) return;
+  if (S.cols.some(c => !c.length)) { K.float('Fill every column first', W / 2, 300, '#ff8787', 15); K.sfx('bad'); return }
+  S.undo.push(snap()); for (const col of S.cols) { const c = S.stock.pop(); c.up = true; col.push(c) } K.sfx('card'); after();
+}
+function pos(e) { return e }
+K.on('down', (x, y) => {
+  if (S.mode === 'title') return;
+  if (S.mode === 'won') { deal(); return }
+  if (y > 600) { if (x < 120) deal(); else if (x < 240) { const u = S.undo.pop(); if (u) Object.assign(S, JSON.parse(u)) } else { suits = suits === 1 ? 2 : 1; try { localStorage.setItem('spider-suits', suits) } catch (e) {} deal() } return }
+  if (y > 540 && x > W - 110) { dealRow(); return }
+  const i = Math.floor((x - X0) / (CW + GAP)); if (i < 0 || i > 9) return;
+  const col = S.cols[i];
+  for (let k = col.length - 1; k >= 0; k--) { const ty = cy(col, k); if (y >= ty && y <= ty + CH && runFrom(col, k)) { S.drag = { from: i, k, x, y, ox: x - cx(i), oy: y - ty, moved: false }; return } }
+});
+K.on('move', (x, y, down) => { if (S.drag && down) { if (K.dist(x, y, S.drag.x, S.drag.y) > 6) S.drag.moved = true; S.drag.mx = x; S.drag.my = y } });
+K.on('up', (x, y) => {
+  const d = S.drag; if (!d) return; S.drag = null;
+  if (!d.moved) { const t = bestTarget(d.from, d.k); if (t >= 0) move(d.from, d.k, t); else K.sfx('bad'); return }
+  const i = Math.floor((x - X0) / (CW + GAP)); const cards = S.cols[d.from].slice(d.k);
+  if (i >= 0 && i < 10 && i !== d.from && fits(cards, S.cols[i])) move(d.from, d.k, i);
+});
+function draw() {
+  g.drawImage(felt, 0, 0);
+  K.bar(`Score ${S.score}`, 'SPIDER', `${suits} suit${suits > 1 ? 's' : ''} · Best ${K.best()}`, { bg: 'rgba(0,0,0,.4)' });
+  K.text(`Runs cleared ${S.done}/8 · Moves ${S.moves}`, W / 2, 70, 12, '#d3f9d8', 'center', 700);
+  const d = S.drag && S.drag.moved ? S.drag : null;
+  S.cols.forEach((col, i) => {
+    if (!col.length) { K.rr(cx(i), TOP, CW, CH, 4); g.strokeStyle = 'rgba(255,255,255,.25)'; g.stroke() }
+    col.forEach((c, k) => { if (d && d.from === i && k >= d.k) return; C.draw(c, cx(i), cy(col, k), CW, CH, { up: c.up, back: '#1c3f9e' }) });
+  });
+  if (d) S.cols[d.from].slice(d.k).forEach((c, k) => C.draw(c, d.mx - d.ox, d.my - d.oy + k * UP, CW, CH));
+  for (let i = 0; i < S.stock.length / 10; i++) C.draw(null, W - 70 + i * 8, 552, CW, CH, { up: false, back: '#1c3f9e' });
+  if (S.stock.length) K.text('Tap to deal', W - 52, 545, 10, '#d3f9d8', 'center', 700);
+  for (let i = 0; i < S.done; i++) C.draw({ s: suits === 1 ? 0 : i % 2, r: 12 }, 10 + i * 12, 552, CW, CH);
+  K.button({ x: 8, y: 604, w: 108, h: 30 }, 'New deal', { col: '#2b8a3e', size: 12, r: 10 });
+  K.button({ x: 126, y: 604, w: 108, h: 30 }, 'Undo', { col: '#495057', size: 12, r: 10, disabled: !S.undo.length });
+  K.button({ x: 244, y: 604, w: 108, h: 30 }, suits === 1 ? '2 suits' : '1 suit', { col: '#7048e8', size: 12, r: 10 });
+  if (S.mode === 'won') K.panel('YOU WIN!', ['All 8 runs cleared', `Score ${S.score} · ${S.moves} moves`, 'Best ' + K.best(), 'Tap to deal again']);
+}
+deal();
+K.expose(() => S);
+K.run(() => {}, draw);
+}
+</script>
+</body>
+</html>

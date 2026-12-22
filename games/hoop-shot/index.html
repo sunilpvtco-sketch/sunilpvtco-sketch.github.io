@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hoop Shot</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Hoop Shot — flick the basketball up into the hoop. Swish shots score extra; the hoop starts moving after 10 points. 60 seconds. */
+const K = Kit({ id: 'hoop-shot', title: 'Hoop Shot', bg: '#2b1a10' });
+const { g, W, H } = K;
+const GRAV = 1500, BR = 18;
+const floor = K.wood(W, 220, '#c8894b', '#6b3f1c', 70), wall = K.bricks(W, 440, '#6b4a3a', '#3a2418', 40, 20);
+let S;
+function newGame() { S = { ball: null, hoop: { x: W / 2, y: 190, vx: 0 }, score: 0, streak: 0, time: 60, mode: 'title', drag: null }; reset() }
+function reset() { S.ball = { x: W / 2, y: 540, vx: 0, vy: 0, live: false, scored: false, rim: false, spin: 0 } }
+K.on('down', (x, y) => { if (S.mode === 'title') { S.mode = 'play'; return } if (S.mode === 'over') { newGame(); S.mode = 'play'; return } if (!S.ball.live && K.dist(x, y, S.ball.x, S.ball.y) < 60) S.drag = { x, y, t: performance.now() } });
+K.on('up', (x, y) => {
+  const d = S.drag; S.drag = null; if (!d || S.ball.live) return;
+  const dt = Math.max(.06, (performance.now() - d.t) / 1000), dx = x - d.x, dy = y - d.y; if (dy > -30) return;
+  S.ball.vx = K.clamp(dx / dt * .35, -260, 260); S.ball.vy = K.clamp(dy / dt * .55, -1150, -650); S.ball.live = true; S.ball.spin = dx * .02; K.sfx('jump');
+});
+const RIM_L = () => S.hoop.x - 30, RIM_R = () => S.hoop.x + 30;
+function update(dt) {
+  if (S.mode !== 'play') return;
+  S.time -= dt; if (S.time <= 0) { S.mode = 'over'; K.best(S.score); K.sfx('win'); return }
+  if (S.score >= 10) { S.hoop.vx = S.hoop.vx || 60; S.hoop.x += S.hoop.vx * dt * (1 + S.score / 30); if (S.hoop.x < 70 || S.hoop.x > W - 70) S.hoop.vx *= -1 }
+  const b = S.ball; if (!b.live) return;
+  const prevY = b.y; b.vy += GRAV * dt; b.x += b.vx * dt; b.y += b.vy * dt;
+  for (const rx of [RIM_L(), RIM_R()]) { const d = K.dist(b.x, b.y, rx, S.hoop.y); if (d < BR + 4 && b.vy > 0) { const nx = (b.x - rx) / d, ny = (b.y - S.hoop.y) / d, dot = b.vx * nx + b.vy * ny; b.vx -= 1.6 * dot * nx; b.vy -= 1.6 * dot * ny; b.x = rx + nx * (BR + 4); b.y = S.hoop.y + ny * (BR + 4); b.rim = true; K.sfx('click') } }
+  if (b.x > W - 20 - BR && b.y < 160 && b.y > 60 && Math.abs(b.x - S.hoop.x) < 90) { b.vx *= -.6 }
+  if (!b.scored && b.vy > 0 && prevY < S.hoop.y && b.y >= S.hoop.y && b.x > RIM_L() + 4 && b.x < RIM_R() - 4) {
+    b.scored = true; S.streak++; const pts = (b.rim ? 2 : 3) + (S.streak >= 3 ? 1 : 0); S.score += pts;
+    K.float(b.rim ? `+${pts}` : `SWISH! +${pts}`, S.hoop.x, S.hoop.y - 30, b.rim ? '#fff' : '#ffd43b', 22); K.sfx('coin'); K.burst(S.hoop.x, S.hoop.y + 20, '#ffd43b', 14);
+  }
+  if (b.y > H + 40 || b.x < -40 || b.x > W + 40) { if (!b.scored) S.streak = 0; reset() }
+}
+function hoop(front) {
+  const h = S.hoop;
+  if (!front) {
+    K.shadow(10, 4); K.rr(h.x - 70, h.y - 110, 140, 92, 6); g.fillStyle = 'rgba(255,255,255,.92)'; g.fill(); K.noShadow();
+    g.strokeStyle = '#e03131'; g.lineWidth = 4; g.strokeRect(h.x - 70, h.y - 110, 140, 92); g.strokeRect(h.x - 26, h.y - 60, 52, 40);
+    g.fillStyle = '#495057'; g.fillRect(h.x - 4, h.y - 18, 8, 18);
+    g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.5;
+    for (let k = 0; k <= 6; k++) { const t = k / 6, xt = K.lerp(RIM_L(), RIM_R(), t); g.beginPath(); g.moveTo(xt, h.y); g.lineTo(K.lerp(h.x - 18, h.x + 18, t), h.y + 46); g.stroke() }
+    for (let r = 1; r <= 3; r++) { const y = h.y + r * 15, hw = 30 - r * 4; g.beginPath(); g.moveTo(h.x - hw, y); g.lineTo(h.x + hw, y); g.stroke() }
+  } else { g.strokeStyle = '#f76707'; g.lineWidth = 5; g.beginPath(); g.ellipse(h.x, h.y, 31, 6, 0, 0, Math.PI); g.stroke() }
+}
+function ball(b) {
+  const s = b.live ? K.clamp(1 - (540 - b.y) / 1400, .62, 1) : 1, r = BR * s;
+  g.fillStyle = 'rgba(0,0,0,.3)'; g.beginPath(); g.ellipse(b.x, 568, r, 5, 0, 0, 7); g.fill();
+  g.save(); g.translate(b.x, b.y); g.rotate(K.t * b.spin * 5);
+  const gr = g.createRadialGradient(-r * .3, -r * .3, 2, 0, 0, r); gr.addColorStop(0, '#ffa94d'); gr.addColorStop(1, '#d9480f'); K.circle(0, 0, r, gr);
+  g.strokeStyle = '#3b1e08'; g.lineWidth = 1.6; g.beginPath(); g.moveTo(-r, 0); g.lineTo(r, 0); g.moveTo(0, -r); g.lineTo(0, r); g.stroke();
+  g.beginPath(); g.arc(-r * 1.1, 0, r * .8, -.9, .9); g.stroke(); g.beginPath(); g.arc(r * 1.1, 0, r * .8, Math.PI - .9, Math.PI + .9); g.stroke();
+  g.restore();
+}
+function draw() {
+  g.drawImage(wall, 0, 0); g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(0, 0, W, 440);
+  g.drawImage(floor, 0, 440); g.strokeStyle = 'rgba(255,255,255,.6)'; g.lineWidth = 3; g.beginPath(); g.ellipse(W / 2, 520, 120, 30, 0, Math.PI, 0); g.stroke();
+  for (const lx of [60, 300]) { const gr = g.createRadialGradient(lx, 0, 4, lx, 0, 160); gr.addColorStop(0, 'rgba(255,240,200,.35)'); gr.addColorStop(1, 'rgba(255,240,200,0)'); g.fillStyle = gr; g.fillRect(lx - 160, 0, 320, 200) }
+  const behind = S.ball.live && S.ball.vy > 0 && S.ball.y < S.hoop.y + 10;
+  hoop(false); if (behind) ball(S.ball); hoop(true); if (!behind) ball(S.ball);
+  if (S.drag) { g.strokeStyle = 'rgba(255,255,255,.4)'; g.setLineDash([6, 6]); g.lineWidth = 3; g.beginPath(); g.moveTo(S.ball.x, S.ball.y); g.lineTo(S.ball.x, S.ball.y - 120); g.stroke(); g.setLineDash([]) }
+  K.rr(10, 10, 140, 54, 12); g.fillStyle = 'rgba(0,0,0,.55)'; g.fill(); K.text(String(S.score), 30, 50, 34, '#ffd43b', 'left', 900); K.text('PTS', 96, 50, 12, '#fff', 'left', 800);
+  K.rr(W - 110, 10, 100, 54, 12); g.fillStyle = 'rgba(0,0,0,.55)'; g.fill(); K.text(Math.ceil(S.time) + 's', W - 60, 46, 26, S.time < 10 ? '#ff6b6b' : '#fff', 'center', 900);
+  if (S.streak >= 3) K.text(`On fire ×${S.streak}`, W / 2, 40, 16, '#ff922b', 'center', 900);
+  K.text('Flick the ball up toward the hoop', W / 2, 620, 13, '#fff4e6', 'center', 700);
+  if (S.mode === 'title') K.panel('HOOP SHOT', ['Flick the ball up to shoot', 'Swish = 3 points, rim = 2', 'The hoop moves after 10 points', 'Tap to start']);
+  if (S.mode === 'over') K.panel('BUZZER!', [`${S.score} points`, 'Best ' + K.best(), 'Tap to play again']);
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

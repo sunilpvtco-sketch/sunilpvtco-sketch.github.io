@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lights Off</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Lights Off — tapping a lamp toggles it and its four neighbours. Switch every lamp off. Levels get bigger. */
+const K = Kit({ id: 'lights-off', title: 'Lights Off', bg: '#0b0d1a' });
+const { g, W, H } = K;
+const wall = K.bricks(W, H, '#2a2440', '#15121f', 40, 20);
+let level = 1; try { level = +localStorage.getItem('lights-level') || 1 } catch (e) {}
+let S;
+function newGame() {
+  const n = level < 4 ? 3 : level < 9 ? 4 : 5, b = Array(n * n).fill(false);
+  for (let k = 0; k < 2 + level; k++) toggle(b, n, K.ri(0, n * n - 1));
+  if (b.every(v => !v)) toggle(b, n, 0);
+  S = { n, b, moves: 0, mode: 'play', par: 2 + level, glow: b.map(v => v ? 1 : 0) };
+}
+function toggle(b, n, i) { const r = Math.floor(i / n), c = i % n; for (const [dr, dc] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) { const rr = r + dr, cc = c + dc; if (rr >= 0 && rr < n && cc >= 0 && cc < n) b[rr * n + cc] = !b[rr * n + cc] } }
+const cs = () => 300 / S.n, BX = 30, BY = 160;
+K.on('down', (x, y) => {
+  if (S.mode === 'won') { level++; try { localStorage.setItem('lights-level', level) } catch (e) {} newGame(); return }
+  if (y > 540) { newGame(); return }
+  const c = Math.floor((x - BX) / cs()), r = Math.floor((y - BY) / cs()); if (c < 0 || c >= S.n || r < 0 || r >= S.n) return;
+  toggle(S.b, S.n, r * S.n + c); S.moves++; K.sfx('click');
+  if (S.b.every(v => !v)) { S.mode = 'won'; K.best(level); K.sfx('win') }
+});
+function draw() {
+  g.drawImage(wall, 0, 0);
+  K.bar('Level ' + level, 'LIGHTS OFF', 'Moves ' + S.moves, { bg: 'rgba(0,0,0,.5)' });
+  K.text('Switch every lamp off', W / 2, 100, 16, '#e5dbff', 'center', 800);
+  K.text(`Tap a lamp to flip it and its neighbours · par ${S.par}`, W / 2, 124, 12, '#b197fc', 'center', 600);
+  const c = cs();
+  S.b.forEach((on, i) => {
+    S.glow[i] = K.lerp(S.glow[i], on ? 1 : 0, .2);
+    const x = BX + (i % S.n) * c + c / 2, y = BY + Math.floor(i / S.n) * c + c / 2, gl = S.glow[i], r = c * .36;
+    if (gl > .02) { const gr = g.createRadialGradient(x, y, r * .3, x, y, c * .9); gr.addColorStop(0, `rgba(255,220,120,${.55 * gl})`); gr.addColorStop(1, 'rgba(255,200,80,0)'); g.fillStyle = gr; g.fillRect(x - c, y - c, c * 2, c * 2) }
+    K.circle(x, y + 3, r + 4, '#111'); K.circle(x, y, r + 4, '#3b3550');
+    const bulb = g.createRadialGradient(x - r * .3, y - r * .3, 2, x, y, r); bulb.addColorStop(0, gl > .5 ? '#fffbe6' : '#5a5470'); bulb.addColorStop(1, gl > .5 ? '#ffb703' : '#2a2638');
+    K.circle(x, y, r, bulb); K.circle(x - r * .35, y - r * .35, r * .18, `rgba(255,255,255,${.25 + gl * .5})`);
+  });
+  K.button({ x: 100, y: 556, w: 160, h: 44 }, 'Restart level', { col: '#5f3dc4' });
+  if (S.mode === 'won') K.panel('LIGHTS OUT!', [`Level ${level} in ${S.moves} moves (par ${S.par})`, 'Tap for the next level'], { accent: '#ffd166' });
+}
+newGame();
+K.expose(() => S);
+K.run(() => {}, draw);
+}
+</script>
+</body>
+</html>

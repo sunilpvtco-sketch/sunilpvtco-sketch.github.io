@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mancala</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Mancala (Kalah) — sow seeds counter-clockwise; land in your store to go again; land in an empty pit to capture. */
+const K = Kit({ id: 'mancala', title: 'Mancala', bg: '#2a1607' });
+const { g, W, H } = K;
+const SEEDS = 4, DEPTH = 6;
+const wood = K.wood(W, 520, '#a0652e', '#4a2610', 90, true), bg = K.wood(W, H, '#3b1f0b', '#140802', 50);
+/* Board indices: 0–5 your pits (left→right), 6 your store, 7–12 CPU pits (right→left), 13 CPU store. Drawn vertically on a phone. */
+let S;
+function newGame() { S = { b: [4, 4, 4, 4, 4, 4, 0, 4, 4, 4, 4, 4, 4, 0].map((v, i) => i === 6 || i === 13 ? 0 : SEEDS), turn: 0, mode: 'play', think: 0, anim: null, msg: 'Your turn — tap one of your pits (bottom row)' } }
+function sow(b, pit, p) {
+  const n = b.slice(); let seeds = n[pit], i = pit; n[pit] = 0; const skip = p === 0 ? 13 : 6;
+  while (seeds) { i = (i + 1) % 14; if (i === skip) continue; n[i]++; seeds-- }
+  const mine = p === 0 ? i >= 0 && i <= 5 : i >= 7 && i <= 12, store = p === 0 ? 6 : 13;
+  if (mine && n[i] === 1 && n[12 - i] > 0) { n[store] += n[12 - i] + 1; n[i] = 0; n[12 - i] = 0 }
+  let again = i === store;
+  if (n.slice(0, 6).every(v => !v) || n.slice(7, 13).every(v => !v)) { for (let k = 0; k < 6; k++) { n[6] += n[k]; n[k] = 0; n[13] += n[7 + k]; n[7 + k] = 0 } again = false }
+  return { b: n, again, last: i };
+}
+const over = b => b.slice(0, 6).every(v => !v) && b.slice(7, 13).every(v => !v);
+function mm(b, d, p, a, bt) {
+  if (!d || over(b)) return b[13] - b[6];
+  const pits = (p === 0 ? [0, 1, 2, 3, 4, 5] : [7, 8, 9, 10, 11, 12]).filter(i => b[i]);
+  if (p === 1) { let v = -Infinity; for (const i of pits) { const r = sow(b, i, 1); v = Math.max(v, mm(r.b, d - 1, r.again ? 1 : 0, a, bt)); a = Math.max(a, v); if (a >= bt) break } return v }
+  let v = Infinity; for (const i of pits) { const r = sow(b, i, 0); v = Math.min(v, mm(r.b, d - 1, r.again ? 0 : 1, a, bt)); bt = Math.min(bt, v); if (a >= bt) break } return v;
+}
+function play(pit) {
+  const p = S.turn, r = sow(S.b, pit, p); S.b = r.b; S.lastPit = r.last; K.sfx('click');
+  if (over(S.b)) { S.mode = 'over'; const me = S.b[6], cpu = S.b[13]; S.result = me > cpu ? 'YOU WIN!' : me < cpu ? 'CPU WINS' : 'DRAW'; if (me > cpu) { K.best(K.best() + 1); K.sfx('win') } else K.sfx('lose'); return }
+  if (r.again) { S.msg = p === 0 ? 'Landed in your store — go again!' : 'CPU goes again'; if (p === 1) S.think = .8; K.sfx('coin'); return }
+  S.turn = 1 - p; S.msg = S.turn === 0 ? 'Your turn' : 'CPU is thinking…'; if (S.turn === 1) S.think = .8;
+}
+/* Layout: two columns of pits; your pits on the left going down, CPU's on the right going up. */
+const pitXY = i => i <= 5 ? [110, 150 + i * 64] : i === 6 ? [180, 560] : i <= 12 ? [250, 150 + (12 - i) * 64] : [180, 90];
+K.on('down', (x, y) => {
+  if (S.mode === 'over') return newGame();
+  if (S.turn !== 0) return;
+  for (let i = 0; i < 6; i++) { const [px, py] = pitXY(i); if (K.dist(x, y, px, py) < 30 && S.b[i]) return play(i) }
+});
+function update(dt) {
+  if (S.mode === 'play' && S.turn === 1) {
+    S.think -= dt; if (S.think > 0) return;
+    let best = -1, bv = -Infinity; for (const i of [7, 8, 9, 10, 11, 12].filter(i => S.b[i])) { const r = sow(S.b, i, 1), v = mm(r.b, DEPTH, r.again ? 1 : 0, -Infinity, Infinity); if (v > bv) { bv = v; best = i } }
+    play(best);
+  }
+}
+function seeds(cx, cy, n, r) {
+  for (let k = 0; k < n; k++) {
+    const a = k * 2.4, d = Math.min(r - 8, 4 + Math.sqrt(k) * 5.5), x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
+    const col = ['#ff6b6b', '#4dabf7', '#ffd43b', '#69db7c', '#da77f2', '#ffa94d'][k % 6];
+    K.circle(x + 1, y + 2, 4.5, 'rgba(0,0,0,.35)'); K.circle(x, y, 4.5, col); K.circle(x - 1.5, y - 1.5, 1.5, 'rgba(255,255,255,.8)');
+  }
+}
+function pit(i, r) {
+  const [x, y] = pitXY(i), store = i === 6 || i === 13;
+  g.save(); if (store) { K.rr(x - 70, y - 26, 140, 52, 26) } else { g.beginPath(); g.arc(x, y, r, 0, 7) }
+  const gr = g.createRadialGradient(x, y - 6, 4, x, y, store ? 70 : r); gr.addColorStop(0, '#3b1d08'); gr.addColorStop(1, '#5e3213');
+  g.fillStyle = gr; g.fill(); g.strokeStyle = 'rgba(0,0,0,.5)'; g.lineWidth = 3; g.stroke(); g.restore();
+  if (store) { for (let k = 0; k < S.b[i]; k++) { const sx = x - 56 + (k * 13) % 112, sy = y - 12 + Math.floor(k * 13 / 112) * 8; K.circle(sx, sy, 4, ['#ff6b6b', '#4dabf7', '#ffd43b', '#69db7c'][k % 4]) } }
+  else seeds(x, y, S.b[i], r);
+  K.text(String(S.b[i]), store ? x + 86 : i <= 5 ? x - 48 : x + 48, y + 6, 16, store ? '#ffd166' : '#f1e3c4', 'center', 900);
+  if (i === S.lastPit) { g.strokeStyle = '#ffd166'; g.lineWidth = 2; g.beginPath(); store ? g.roundRect(x - 72, y - 28, 144, 56, 28) : g.arc(x, y, r + 3, 0, 7); g.stroke() }
+}
+function draw() {
+  g.drawImage(bg, 0, 0);
+  K.bar('You ' + S.b[6], 'MANCALA', 'CPU ' + S.b[13], { bg: 'rgba(0,0,0,.45)' });
+  K.shadow(24, 10); K.rr(40, 56, 280, 540, 60); g.fillStyle = '#7a4a1e'; g.fill(); K.noShadow();
+  g.save(); K.rr(40, 56, 280, 540, 60); g.clip(); g.drawImage(wood, 0, 56); g.restore();
+  for (let i = 0; i < 14; i++) pit(i, 26);
+  K.text('YOUR PITS', 110, 138 - 18, 10, '#ffe8a3', 'center', 800); K.text('CPU PITS', 250, 138 - 18, 10, '#ffe8a3', 'center', 800);
+  K.text('↓ sow', 110, 540, 10, '#ffe8a3', 'center', 700); K.text('↑ sow', 250, 540, 10, '#ffe8a3', 'center', 700);
+  K.text(S.msg, W / 2, 625, 13, '#fff', 'center', 800);
+  if (S.mode === 'over') K.panel(S.result, [`Stores ${S.b[6]} – ${S.b[13]}`, 'Wins: ' + K.best(), 'Tap to play again'], { accent: S.result === 'YOU WIN!' ? '#ffd166' : '#ff8787' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

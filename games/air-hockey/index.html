@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Air Hockey</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Air Hockey — first to 7. Drag your striker in your half and smash the puck into the CPU's goal. */
+const K = Kit({ id: 'air-hockey', title: 'Air Hockey', bg: '#0b0e1a' });
+const { g, W, H } = K;
+const T = { x: 16, y: 40, w: 328, h: 580 }, PR = 16, MR = 26, GOAL = 110;
+let S;
+function newGame() { S = { me: { x: W / 2, y: 540, px: W / 2, py: 540 }, cpu: { x: W / 2, y: 120 }, puck: null, score: [0, 0], mode: 'title', wait: 0 }; serve(0) }
+function serve(toward) { S.puck = { x: W / 2, y: toward ? 260 : 400, vx: 0, vy: 0 }; S.wait = .6 }
+K.on('down', (x, y) => { if (S.mode === 'title') S.mode = 'play'; else if (S.mode === 'over') newGame() });
+K.on('move', (x, y, d) => { if (S.mode === 'play' && (d || true)) { S.me.tx = K.clamp(x, T.x + MR, T.x + T.w - MR); S.me.ty = K.clamp(y, T.y + T.h / 2 + MR, T.y + T.h - MR) } });
+function collide(m, mvx, mvy) {
+  const p = S.puck, d = K.dist(p.x, p.y, m.x, m.y); if (d >= PR + MR || !d) return;
+  const nx = (p.x - m.x) / d, ny = (p.y - m.y) / d; p.x = m.x + nx * (PR + MR); p.y = m.y + ny * (PR + MR);
+  const rel = (p.vx - mvx) * nx + (p.vy - mvy) * ny; if (rel < 0) { p.vx -= 1.9 * rel * nx; p.vy -= 1.9 * rel * ny }
+  const sp = Math.hypot(p.vx, p.vy); if (sp > 1100) { p.vx *= 1100 / sp; p.vy *= 1100 / sp } K.sfx('click');
+}
+function update(dt) {
+  if (S.mode !== 'play') return;
+  const me = S.me; if (me.tx != null) { me.x = K.lerp(me.x, me.tx, .5); me.y = K.lerp(me.y, me.ty, .5) }
+  if (K.held('ArrowLeft')) me.x -= 400 * dt; if (K.held('ArrowRight')) me.x += 400 * dt; if (K.held('ArrowUp')) me.y -= 400 * dt; if (K.held('ArrowDown')) me.y += 400 * dt;
+  me.x = K.clamp(me.x, T.x + MR, T.x + T.w - MR); me.y = K.clamp(me.y, T.y + T.h / 2 + MR, T.y + T.h - MR);
+  const mvx = (me.x - me.px) / dt, mvy = (me.y - me.py) / dt; me.px = me.x; me.py = me.y;
+  const p = S.puck; if (S.wait > 0) { S.wait -= dt; return }
+  const c = S.cpu, home = p.y > T.y + T.h / 2, sp = 230 + S.score[0] * 20;
+  const tx = home ? W / 2 + (p.x - W / 2) * .3 : p.x, ty = home ? T.y + 70 : Math.min(p.y - 18, T.y + T.h / 2 - MR);
+  const cvx = K.clamp(tx - c.x, -sp * dt, sp * dt) / dt, cvy = K.clamp(ty - c.y, -sp * dt, sp * dt) / dt; c.x += cvx * dt; c.y += cvy * dt; c.y = K.clamp(c.y, T.y + MR, T.y + T.h / 2 - MR);
+  for (let k = 0; k < 3; k++) {
+    p.x += p.vx * dt / 3; p.y += p.vy * dt / 3;
+    if (p.x < T.x + PR) { p.x = T.x + PR; p.vx = Math.abs(p.vx) * .9 } if (p.x > T.x + T.w - PR) { p.x = T.x + T.w - PR; p.vx = -Math.abs(p.vx) * .9 }
+    const inGoal = Math.abs(p.x - W / 2) < GOAL / 2;
+    if (p.y < T.y + PR) { if (inGoal) return goal(0); p.y = T.y + PR; p.vy = Math.abs(p.vy) * .9 }
+    if (p.y > T.y + T.h - PR) { if (inGoal) return goal(1); p.y = T.y + T.h - PR; p.vy = -Math.abs(p.vy) * .9 }
+    collide(me, mvx, mvy); collide(c, cvx, cvy);
+  }
+  p.vx *= .997; p.vy *= .997;
+}
+function goal(w) { S.score[w]++; K.sfx(w ? 'bad' : 'coin'); K.burst(W / 2, w ? T.y + T.h : T.y, w ? '#ff6b6b' : '#4dabf7', 30); if (S.score[w] >= 7) { S.mode = 'over'; S.winner = w; if (!w) { K.best(K.best() + 1); K.sfx('win') } else K.sfx('lose'); return } serve(w) }
+function mallet(m, col) { g.fillStyle = 'rgba(0,0,0,.4)'; g.beginPath(); g.arc(m.x + 3, m.y + 5, MR, 0, 7); g.fill(); g.save(); g.shadowColor = col; g.shadowBlur = 18; K.circle(m.x, m.y, MR, col); g.restore(); K.circle(m.x, m.y, MR * .7, K.shade(col, -25)); K.circle(m.x, m.y, MR * .4, col); K.circle(m.x - 6, m.y - 6, 5, 'rgba(255,255,255,.5)') }
+function draw() {
+  g.fillStyle = '#0b0e1a'; g.fillRect(0, 0, W, H);
+  K.rr(T.x - 10, T.y - 10, T.w + 20, T.h + 20, 26); g.fillStyle = '#495057'; g.fill();
+  K.rr(T.x, T.y, T.w, T.h, 18); g.fillStyle = '#e7f5ff'; g.fill();
+  g.fillStyle = 'rgba(28,126,214,.12)'; for (let y = T.y + 10; y < T.y + T.h; y += 18) for (let x = T.x + 10; x < T.x + T.w; x += 18) g.fillRect(x, y, 2, 2);
+  g.strokeStyle = '#e03131'; g.lineWidth = 3; g.beginPath(); g.moveTo(T.x, T.y + T.h / 2); g.lineTo(T.x + T.w, T.y + T.h / 2); g.stroke();
+  g.strokeStyle = '#1c7ed6'; g.beginPath(); g.arc(W / 2, T.y + T.h / 2, 50, 0, 7); g.stroke(); g.beginPath(); g.arc(W / 2, T.y, 70, 0, Math.PI); g.stroke(); g.beginPath(); g.arc(W / 2, T.y + T.h, 70, Math.PI, 0); g.stroke();
+  g.fillStyle = '#212529'; g.fillRect(W / 2 - GOAL / 2, T.y - 10, GOAL, 12); g.fillRect(W / 2 - GOAL / 2, T.y + T.h - 2, GOAL, 12);
+  const p = S.puck; g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.arc(p.x + 2, p.y + 4, PR, 0, 7); g.fill(); K.circle(p.x, p.y, PR, '#212529'); K.circle(p.x, p.y, PR * .7, '#343a40'); K.circle(p.x - 4, p.y - 4, 3, 'rgba(255,255,255,.3)');
+  mallet(S.cpu, '#e03131'); mallet(S.me, '#1c7ed6');
+  K.text(String(S.score[1]), T.x + 26, T.y + T.h / 2 - 18, 30, 'rgba(224,49,49,.6)', 'left', 900); K.text(String(S.score[0]), T.x + 26, T.y + T.h / 2 + 44, 30, 'rgba(28,126,214,.6)', 'left', 900);
+  K.text('First to 7 · Wins ' + K.best(), W / 2, 22, 12, '#adb5bd', 'center', 700);
+  if (S.mode === 'title') K.panel('AIR HOCKEY', ['Drag your blue striker', 'Stay in your half', 'First to 7 goals', 'Tap to face off']);
+  if (S.mode === 'over') K.panel(S.winner ? 'CPU WINS' : 'YOU WIN!', [`${S.score[0]} – ${S.score[1]}`, 'Tap to play again'], { accent: S.winner ? '#ff8787' : '#4dabf7' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

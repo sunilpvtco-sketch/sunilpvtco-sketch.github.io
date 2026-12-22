@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stack Up</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Stack Up — tap to drop the sliding block. Overhangs are sliced off; a perfect drop keeps the block whole. */
+const K = Kit({ id: 'stack-up', title: 'Stack Up', bg: '#1a1b2e' });
+const { g, W, H } = K;
+const BH = 24, BASE = 520;
+let S;
+function newGame() { S = { stack: [{ x: 80, w: 200, hue: 200 }], cur: null, score: 0, mode: 'title', cam: 0, perfect: 0, falling: [] }; next() }
+function next() { const top = S.stack[S.stack.length - 1], dir = S.stack.length % 2 ? 1 : -1; S.cur = { x: dir > 0 ? -top.w : W, w: top.w, dir, sp: 140 + S.stack.length * 6, hue: (top.hue + 12) % 360 } }
+function drop() {
+  if (S.mode === 'title') { S.mode = 'play'; return } if (S.mode === 'over') return newGame();
+  const top = S.stack[S.stack.length - 1], c = S.cur, l = Math.max(c.x, top.x), r = Math.min(c.x + c.w, top.x + top.w), w = r - l;
+  if (w <= 0) { S.falling.push({ ...c, y: S.stack.length, vy: 0 }); S.mode = 'over'; K.best(S.score); K.sfx('lose'); return }
+  if (Math.abs(c.x - top.x) < 4) { S.perfect++; S.stack.push({ x: top.x, w: top.w + (S.perfect >= 3 ? 6 : 0), hue: c.hue }); K.sfx('coin'); K.float(S.perfect >= 3 ? 'PERFECT! +grow' : 'PERFECT!', W / 2, BASE - 120, '#ffd43b') }
+  else { S.perfect = 0; S.stack.push({ x: l, w, hue: c.hue }); const cutX = c.x < top.x ? c.x : r, cutW = c.w - w; S.falling.push({ x: cutX, w: cutW, hue: c.hue, y: S.stack.length - 1, vy: 0 }); K.sfx('tap') }
+  S.score++; next();
+}
+K.on('down', drop); K.on('key', k => { if (k === ' ') drop() });
+function update(dt) {
+  S.cam = K.lerp(S.cam, Math.max(0, S.stack.length - 10) * BH, .1);
+  for (const f of S.falling) { f.vy += 18 * dt; f.y -= f.vy * dt }
+  if (S.mode !== 'play') return;
+  const c = S.cur; c.x += c.dir * c.sp * dt; if (c.x > W) c.dir = -1; if (c.x + c.w < 0) c.dir = 1;
+}
+function block(x, level, w, hue) {
+  const y = BASE - level * BH + S.cam;
+  g.fillStyle = `hsl(${hue},70%,62%)`; g.fillRect(x, y, w, BH);
+  g.fillStyle = `hsl(${hue},70%,75%)`; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 14, y - 10); g.lineTo(x + w + 14, y - 10); g.lineTo(x + w, y); g.fill();
+  g.fillStyle = `hsl(${hue},60%,45%)`; g.beginPath(); g.moveTo(x + w, y); g.lineTo(x + w + 14, y - 10); g.lineTo(x + w + 14, y + BH - 10); g.lineTo(x + w, y + BH); g.fill();
+}
+function draw() {
+  const hue = S.stack[S.stack.length - 1].hue;
+  g.fillStyle = K.vgrad(0, H, [`hsl(${hue},45%,22%)`, `hsl(${(hue + 60) % 360},40%,10%)`]); g.fillRect(0, 0, W, H);
+  S.stack.forEach((b, i) => block(b.x, i, b.w, b.hue));
+  if (S.mode === 'play') block(S.cur.x, S.stack.length, S.cur.w, S.cur.hue);
+  for (const f of S.falling) { g.globalAlpha = .8; block(f.x, f.y, f.w, f.hue); g.globalAlpha = 1 }
+  K.text(String(S.score), W / 2, 110, 64, '#fff', 'center', 900); K.text('Best ' + K.best(), W / 2, 140, 14, 'rgba(255,255,255,.7)', 'center', 700);
+  if (S.mode === 'title') K.panel('STACK UP', ['Tap to drop the moving block', 'Line it up to keep it wide', '3 perfect drops in a row grow it', 'Tap to start'], { accent: '#74c0fc' });
+  if (S.mode === 'over') K.panel('TOWER DONE', [`Height ${S.score}`, 'Best ' + K.best(), 'Tap to build again'], { accent: '#74c0fc' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

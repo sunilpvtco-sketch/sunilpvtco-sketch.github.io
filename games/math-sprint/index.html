@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Math Sprint</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Math Sprint — answer as many sums as you can in 60 seconds. Right answers add time and the questions get harder. */
+const K = Kit({ id: 'math-sprint', title: 'Math Sprint', bg: '#e7f5ff' });
+const { g, W, H } = K;
+const board = (() => { const c = K.noise(W, 260, '#2b4f3a', 24), x = c.getContext('2d'); for (let i = 0; i < 40; i++) { x.strokeStyle = `rgba(255,255,255,${Math.random() * .04})`; x.lineWidth = 10 + Math.random() * 20; x.beginPath(); const y = Math.random() * 260; x.moveTo(0, y); x.lineTo(W, y + 20); x.stroke() } return c })();
+let S;
+function question() {
+  const lvl = Math.min(9, Math.floor(S.right / 4)), ops = lvl < 2 ? ['+', '-'] : lvl < 4 ? ['+', '-', '×'] : ['+', '-', '×', '÷'];
+  const op = K.pick(ops); let a, b, ans; const m = 5 + lvl * 4;
+  if (op === '+') { a = K.ri(1, m * 2); b = K.ri(1, m * 2); ans = a + b }
+  else if (op === '-') { a = K.ri(2, m * 2); b = K.ri(1, a); ans = a - b }
+  else if (op === '×') { a = K.ri(2, Math.min(12, 3 + lvl)); b = K.ri(2, 12); ans = a * b }
+  else { b = K.ri(2, 12); ans = K.ri(2, Math.min(12, 3 + lvl)); a = b * ans }
+  const opts = new Set([ans]); while (opts.size < 4) opts.add(Math.max(0, ans + K.pick([-10, -2, -1, 1, 2, 3, 10, 5, -5]) * (Math.random() < .5 ? 1 : K.ri(1, 2))));
+  S.q = { text: `${a} ${op} ${b}`, ans, opts: K.shuffle([...opts]) };
+}
+function newGame() { S = { mode: 'title', time: 60, right: 0, wrong: 0, streak: 0, score: 0, flash: 0 }; question() }
+const OPT = i => ({ x: 20 + (i % 2) * 166, y: 330 + Math.floor(i / 2) * 106, w: 154, h: 94 });
+function answer(v) {
+  if (v === S.q.ans) { S.right++; S.streak++; S.score += 10 + S.streak * 2; S.time = Math.min(60, S.time + 2); K.sfx('coin'); S.flash = .25; S.good = true }
+  else { S.wrong++; S.streak = 0; S.time -= 3; K.sfx('bad'); K.shake = .15; S.flash = .25; S.good = false }
+  question();
+}
+K.on('down', (x, y) => { if (S.mode === 'title') { S.mode = 'play'; return } if (S.mode === 'over') return newGame(); for (let i = 0; i < 4; i++) if (K.hit(OPT(i), x, y)) return answer(S.q.opts[i]) });
+K.on('key', k => { if (S.mode === 'play' && '1234'.includes(k)) answer(S.q.opts[+k - 1]) });
+function update(dt) { S.flash = Math.max(0, S.flash - dt); if (S.mode !== 'play') return; S.time -= dt; if (S.time <= 0) { S.mode = 'over'; K.best(S.score); K.sfx('win') } }
+function draw() {
+  g.fillStyle = K.vgrad(0, H, ['#d0ebff', '#e7f5ff']); g.fillRect(0, 0, W, H);
+  g.fillStyle = '#8a5a2b'; g.fillRect(10, 56, W - 20, 232); g.drawImage(board, 18, 64, W - 36, 216);
+  K.text('MATH SPRINT', W / 2, 38, 24, '#1864ab', 'center', 900);
+  const f = Math.max(0, S.time / 60); K.rr(26, 76, W - 52, 10, 5); g.fillStyle = 'rgba(255,255,255,.2)'; g.fill(); K.rr(26, 76, (W - 52) * f, 10, 5); g.fillStyle = f > .3 ? '#8ce99a' : '#ff8787'; g.fill();
+  g.save(); g.shadowColor = 'rgba(255,255,255,.4)'; g.shadowBlur = 8; K.text(S.q.text + ' = ?', W / 2, 190, 48, '#f8f9fa', 'center', 800, '"Comic Sans MS","Chalkboard SE",cursive'); g.restore();
+  K.text(`${Math.ceil(S.time)}s · ${S.right} right · streak ${S.streak}`, W / 2, 262, 14, '#d3f9d8', 'center', 700, '"Comic Sans MS",cursive');
+  if (S.flash) { g.fillStyle = S.good ? 'rgba(81,207,102,.25)' : 'rgba(255,107,107,.3)'; g.fillRect(18, 64, W - 36, 216) }
+  for (let i = 0; i < 4; i++) K.button(OPT(i), String(S.q.opts[i]), { col: ['#1c7ed6', '#e8590c', '#2f9e44', '#7048e8'][i], size: 32, r: 18 });
+  K.text(`Score ${S.score} · Best ${K.best()}`, W / 2, 576, 15, '#1864ab', 'center', 800);
+  if (S.mode === 'title') K.panel('MATH SPRINT', ['60 seconds on the clock', 'Right answers +2s, wrong −3s', 'Sums get harder as you go', 'Tap to start']);
+  if (S.mode === 'over') K.panel("TIME'S UP!", [`${S.right} right · ${S.wrong} wrong`, `Score ${S.score} · Best ${K.best()}`, 'Tap to play again']);
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

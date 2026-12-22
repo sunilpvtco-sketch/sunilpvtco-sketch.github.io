@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mine Sweep</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Mine Sweep — clear the field without touching a mine. Numbers count neighbouring mines. First tap is always safe. */
+const K = Kit({ id: 'mine-sweep', title: 'Mine Sweep', bg: '#2d3a2e', lowBest: true });
+const { g, W, H } = K;
+const LV = [['Easy', 9, 11, 12], ['Medium', 10, 13, 24], ['Hard', 11, 15, 38]];
+const NUMC = ['', '#1971c2', '#2f9e44', '#e03131', '#5f3dc4', '#a61e4d', '#0c8599', '#212529', '#868e96'];
+const grass = K.grass(W, H, '#4f9a3c'), dirt = K.noise(64, 64, '#d9c59a', 18);
+let lv = 0, S;
+function newGame() { const [, c, r, m] = LV[lv]; S = { c, r, m, cs: Math.floor(Math.min(340 / c, 420 / r)), cells: [...Array(c * r)].map(() => ({ mine: false, open: false, flag: false, n: 0 })), first: true, mode: 'play', t: 0, flagMode: false } }
+const ox = () => (W - S.cs * S.c) / 2, oy = 120;
+const nb = i => { const x = i % S.c, y = Math.floor(i / S.c), o = []; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const a = x + dx, b = y + dy; if ((dx || dy) && a >= 0 && a < S.c && b >= 0 && b < S.r) o.push(b * S.c + a) } return o };
+function plant(safe) { const ban = new Set([safe, ...nb(safe)]); let k = 0; for (const i of K.shuffle([...Array(S.c * S.r).keys()])) { if (k >= S.m) break; if (!ban.has(i)) { S.cells[i].mine = true; k++ } } S.cells.forEach((c, i) => c.n = nb(i).filter(j => S.cells[j].mine).length) }
+function open(i) {
+  const c = S.cells[i]; if (c.open || c.flag) return;
+  if (S.first) { plant(i); S.first = false }
+  if (c.mine) { c.open = true; S.mode = 'lost'; S.boom = i; S.cells.forEach(x => { if (x.mine) x.open = true }); K.sfx('boom'); K.shake = .5; return }
+  const stack = [i]; while (stack.length) { const j = stack.pop(), cj = S.cells[j]; if (cj.open || cj.flag) continue; cj.open = true; if (!cj.n) stack.push(...nb(j)) }
+  K.sfx('click');
+  if (S.cells.every(x => x.mine || x.open)) { S.mode = 'won'; K.best(Math.floor(S.t), 'lv' + lv); K.sfx('win') }
+}
+function chord(i) { const c = S.cells[i]; if (!c.open || !c.n) return; if (nb(i).filter(j => S.cells[j].flag).length === c.n) nb(i).forEach(open) }
+let press = null;
+K.on('down', (x, y) => {
+  if (S.mode !== 'play') return newGame();
+  if (y > 560) { if (x < 180) S.flagMode = !S.flagMode; else { lv = (lv + 1) % 3; newGame() } return }
+  const cx = Math.floor((x - ox()) / S.cs), cy = Math.floor((y - oy) / S.cs); if (cx < 0 || cx >= S.c || cy < 0 || cy >= S.r) return;
+  press = { i: cy * S.c + cx, t: performance.now() };
+});
+K.on('up', () => {
+  if (!press || S.mode !== 'play') return; const i = press.i, long = performance.now() - press.t > 350; press = null;
+  const c = S.cells[i];
+  if (c.open) return chord(i);
+  if (S.flagMode !== long) { c.flag = !c.flag; K.sfx('tap') } else open(i);
+});
+function draw() {
+  g.drawImage(grass, 0, 0);
+  const flags = S.cells.filter(c => c.flag).length, t = Math.floor(S.t);
+  K.bar(`💣 ${S.m - flags}`.replace('💣', '⚑'), 'MINE SWEEP', `${t}s · Best ${K.best(null, 'lv' + lv) || '—'}`, { bg: 'rgba(0,0,0,.4)' });
+  K.text(LV[lv][0] + ' · long-press or Flag mode to mark mines', W / 2, 92, 12, '#e9fac8', 'center', 700);
+  const cs = S.cs;
+  S.cells.forEach((c, i) => {
+    const x = ox() + (i % S.c) * cs, y = oy + Math.floor(i / S.c) * cs;
+    if (c.open) {
+      g.drawImage(dirt, (i * 13) % 32, (i * 7) % 32, cs, cs, x, y, cs, cs); g.strokeStyle = 'rgba(120,90,40,.35)'; g.strokeRect(x + .5, y + .5, cs - 1, cs - 1);
+      if (c.mine) { if (i === S.boom) { g.fillStyle = '#e03131'; g.fillRect(x, y, cs, cs) } K.circle(x + cs / 2, y + cs / 2, cs * .28, '#212529'); for (let a = 0; a < 8; a++) { g.strokeStyle = '#212529'; g.lineWidth = 2; g.beginPath(); g.moveTo(x + cs / 2, y + cs / 2); g.lineTo(x + cs / 2 + Math.cos(a * .785) * cs * .4, y + cs / 2 + Math.sin(a * .785) * cs * .4); g.stroke() } K.circle(x + cs * .42, y + cs * .42, cs * .07, '#fff') }
+      else if (c.n) K.text(String(c.n), x + cs / 2, y + cs / 2 + cs * .2, cs * .55, NUMC[c.n], 'center', 900);
+    } else {
+      const shade = ((i % S.c) + Math.floor(i / S.c)) % 2 ? '#8ce99a' : '#69db7c';
+      g.fillStyle = shade; g.fillRect(x, y, cs, cs); g.fillStyle = 'rgba(255,255,255,.25)'; g.fillRect(x, y, cs, 3); g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(x, y + cs - 3, cs, 3);
+      if (c.flag) { g.fillStyle = '#5c3a1e'; g.fillRect(x + cs * .45, y + cs * .2, 3, cs * .6); g.fillStyle = '#e03131'; g.beginPath(); g.moveTo(x + cs * .48, y + cs * .2); g.lineTo(x + cs * .8, y + cs * .33); g.lineTo(x + cs * .48, y + cs * .46); g.fill() }
+    }
+  });
+  K.button({ x: 10, y: 570, w: 164, h: 44 }, S.flagMode ? 'Flag mode: ON' : 'Flag mode: off', { col: S.flagMode ? '#e8590c' : '#5c7a5f', size: 14 });
+  K.button({ x: 186, y: 570, w: 164, h: 44 }, 'Level: ' + LV[lv][0], { col: '#495057', size: 14 });
+  if (S.mode === 'won') K.panel('FIELD CLEARED!', [`${LV[lv][0]} in ${t}s`, 'Tap for a new field']);
+  if (S.mode === 'lost') K.panel('BOOM!', ['You stepped on a mine', 'Tap to try again'], { accent: '#ff8787' });
+}
+newGame();
+K.expose(() => S);
+K.run(dt => { if (S.mode === 'play' && !S.first) S.t += dt }, draw);
+}
+</script>
+</body>
+</html>

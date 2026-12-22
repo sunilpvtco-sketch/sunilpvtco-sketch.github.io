@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bullseye</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Bullseye — archery with wind. Drag back to draw the bow, aim with the sight, release to shoot. 10 arrows per round. */
+const K = Kit({ id: 'bullseye', title: 'Bullseye', bg: '#74c0fc' });
+const { g, W, H } = K;
+const TX = W / 2, TY = 230, TR = 90, ARROWS = 10;
+const grass = K.grass(W, 300, '#69db7c'), hay = K.noise(220, 70, '#e9c46a', 30);
+let S;
+function newGame() { S = { arrows: [], score: 0, left: ARROWS, mode: 'title', draw: null, flying: null, wind: 0 }; newWind() }
+function newWind() { S.wind = K.rand(-1, 1) * Math.min(1, .3 + (ARROWS - S.left) * .1) }
+K.on('down', (x, y) => { if (S.mode === 'title') { S.mode = 'play'; return } if (S.mode === 'over') return newGame(); if (!S.flying && S.left > 0) S.draw = { sx: x, sy: y, x, y } });
+K.on('move', (x, y, d) => { if (S.draw && d) { S.draw.x = x; S.draw.y = y } });
+K.on('up', () => {
+  const d = S.draw; S.draw = null; if (!d) return; const pull = Math.min(1, Math.hypot(d.x - d.sx, d.y - d.sy) / 150); if (pull < .25) return;
+  const aimX = TX - (d.x - d.sx) * 1.1, aimY = TY - (d.y - d.sy - 150 * pull) * 1.1, wob = (1 - pull) * 40;
+  S.flying = { t: 0, tx: aimX + S.wind * 60 + K.rand(-wob, wob) * .4, ty: aimY + (1 - pull) * 60 + K.rand(-wob, wob) * .4 }; S.left--; K.sfx('jump');
+});
+function update(dt) {
+  if (!S.flying) return; const f = S.flying; f.t += dt * 2.2;
+  if (f.t >= 1) {
+    const d = K.dist(f.tx, f.ty, TX, TY), ring = d > TR ? 0 : 10 - Math.floor(d / (TR / 10)); S.score += ring;
+    S.arrows.push({ x: f.tx, y: f.ty, ring }); S.flying = null; K.float(ring ? (ring === 10 ? 'BULLSEYE! 10' : String(ring)) : 'Miss', f.tx, f.ty - 20, ring >= 9 ? '#ffd43b' : '#fff', ring === 10 ? 26 : 20);
+    K.sfx(ring >= 9 ? 'win' : ring ? 'hit' : 'bad'); if (ring === 10) K.burst(TX, TY, '#ffd43b', 30);
+    newWind(); if (!S.left) { S.mode = 'over'; K.best(S.score) }
+  }
+}
+function target() {
+  g.drawImage(hay, TX - 110, TY + 70); g.fillStyle = '#8a5a2b'; g.fillRect(TX - 60, TY + 60, 10, 110); g.fillRect(TX + 50, TY + 60, 10, 110);
+  K.shadow(12, 6); K.circle(TX, TY, TR + 6, '#f8f9fa'); K.noShadow();
+  const cols = ['#f8f9fa', '#f8f9fa', '#212529', '#212529', '#1c7ed6', '#1c7ed6', '#e03131', '#e03131', '#fcc419', '#fcc419'];
+  for (let k = 0; k < 10; k++) { K.circle(TX, TY, TR * (10 - k) / 10, cols[k]); g.strokeStyle = k === 2 || k === 3 ? 'rgba(255,255,255,.5)' : 'rgba(0,0,0,.25)'; g.lineWidth = 1; g.beginPath(); g.arc(TX, TY, TR * (10 - k) / 10, 0, 7); g.stroke() }
+  g.strokeStyle = 'rgba(0,0,0,.4)'; g.beginPath(); g.moveTo(TX - 4, TY); g.lineTo(TX + 4, TY); g.moveTo(TX, TY - 4); g.lineTo(TX, TY + 4); g.stroke();
+}
+function arrow(x, y, s = 1) { g.strokeStyle = '#5c3a1e'; g.lineWidth = 3 * s; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 6 * s, y + 18 * s); g.stroke(); g.fillStyle = '#e03131'; g.beginPath(); g.moveTo(x + 6 * s, y + 18 * s); g.lineTo(x + 12 * s, y + 26 * s); g.lineTo(x + 2 * s, y + 24 * s); g.fill(); K.circle(x, y, 2.5 * s, '#343a40') }
+function draw() {
+  g.fillStyle = K.vgrad(0, 340, ['#4dabf7', '#d0ebff']); g.fillRect(0, 0, W, 340); g.drawImage(grass, 0, 340);
+  for (let i = 0; i < 6; i++) { const x = (i * 83 + K.t * 8 * (S.wind || .2) * 3) % (W + 120) - 60; K.circle(x, 60 + (i % 3) * 30, 18, 'rgba(255,255,255,.8)'); K.circle(x + 18, 64 + (i % 3) * 30, 14, 'rgba(255,255,255,.8)') }
+  g.fillStyle = '#2b8a3e'; for (let x = 0; x < W; x += 40) { K.circle(x + 20, 338, 26, '#2f9e44') }
+  target(); for (const a of S.arrows) arrow(a.x - 1, a.y - 1, .8);
+  if (S.flying) { const f = S.flying, x = K.lerp(W / 2, f.tx, f.t), y = K.lerp(600, f.ty, f.t) - Math.sin(f.t * Math.PI) * 80, s = K.lerp(2.5, .8, f.t); arrow(x, y, s) }
+  // wind sock
+  const wd = S.wind; g.fillStyle = '#495057'; g.fillRect(28, 100, 4, 80); g.save(); g.translate(32, 104); g.scale(wd >= 0 ? 1 : -1, 1); g.fillStyle = '#ff922b'; g.beginPath(); g.moveTo(0, 0); g.lineTo(20 + Math.abs(wd) * 26, 4 + (1 - Math.abs(wd)) * 8); g.lineTo(20 + Math.abs(wd) * 26, 14); g.lineTo(0, 18); g.fill(); g.restore();
+  K.text(`Wind ${wd < 0 ? '←' : '→'} ${Math.abs(wd * 10).toFixed(1)}`, 30, 200, 12, '#1864ab', 'center', 800);
+  // bow and sight
+  if (S.draw) { const d = S.draw, pull = Math.min(1, Math.hypot(d.x - d.sx, d.y - d.sy) / 150), ax = TX - (d.x - d.sx) * 1.1 + wd * 60, ay = TY - (d.y - d.sy - 150 * pull) * 1.1 + (1 - pull) * 60; g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 2; g.beginPath(); g.arc(ax, ay, 8 + (1 - pull) * 30, 0, 7); g.moveTo(ax - 14, ay); g.lineTo(ax + 14, ay); g.moveTo(ax, ay - 14); g.lineTo(ax, ay + 14); g.stroke() }
+  const pull = S.draw ? Math.min(1, Math.hypot(S.draw.x - S.draw.sx, S.draw.y - S.draw.sy) / 150) : 0;
+  g.strokeStyle = '#7a4a20'; g.lineWidth = 7; g.lineCap = 'round'; g.beginPath(); g.arc(W / 2, 560, 70, Math.PI * 1.15, Math.PI * 1.85); g.stroke();
+  g.strokeStyle = '#f1f3f5'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(W / 2 - 58, 520); g.lineTo(W / 2, 560 + pull * 50); g.lineTo(W / 2 + 58, 520); g.stroke();
+  if (!S.flying && S.left) arrow(W / 2 - 3, 470 + pull * 50, 2);
+  K.rr(W - 150, 12, 140, 70, 12); g.fillStyle = 'rgba(0,0,0,.55)'; g.fill(); K.text(String(S.score), W - 80, 50, 30, '#ffd43b', 'center', 900); K.text(`Arrows ${S.left} · Best ${K.best()}`, W - 80, 72, 11, '#fff', 'center', 700);
+  K.text('Drag down to draw, aim with the sight, release', W / 2, 628, 12, '#fff', 'center', 700);
+  if (S.mode === 'title') K.panel('BULLSEYE', ['Drag down from anywhere to draw the bow', 'Move left / right / up to aim', 'Watch the wind!', 'Tap to start']);
+  if (S.mode === 'over') K.panel('ROUND OVER', [`${S.score} / 100 points`, 'Best ' + K.best(), 'Tap to shoot again']);
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Joker Rummy</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Joker Rummy — 13-card rummy vs CPU with a printed joker and a wild joker rank.
+   Declare with every card in valid groups: at least 2 sequences, one of them pure. */
+const K = Kit({ id: 'joker-rummy', title: 'Joker Rummy', bg: '#0b3d24' });
+const { g, W, H } = K, C = K.cards;
+const CFG = { printedJokers: 1, cap: 80, wrongDeclare: 80, cpuThink: 1.1, cpuMistake: .15, cw: 40, ch: 58, step: 22, gap: 12 };
+const felt = K.felt(W, H, '#15693c');
+
+/* ---------- card helpers ---------- */
+let S;
+const isJoker = c => c.joker || c.r === S.wild;
+const val = c => isJoker(c) ? 0 : c.r === 0 || c.r >= 9 ? 10 : c.r + 1;
+
+/** Finds the best way to group a hand. Returns { melds: [[cards]], dead: [cards], score, pure, seqs }. */
+function solve(hand) {
+  const n = hand.length, jokIdx = [], printed = [];
+  hand.forEach((c, i) => { if (c.joker) printed.push(i); if (isJoker(c)) jokIdx.push(i) });
+  const cands = [];
+  // pure and impure sequences
+  for (let s = 0; s < 4; s++) {
+    const at = {}; hand.forEach((c, i) => { if (!c.joker && c.s === s) { at[c.r] = i; if (c.r === 0) at[13] = i } });
+    for (let a = 0; a <= 11; a++) for (let L = 3; L <= 9 && a + L - 1 <= 13; L++) {
+      if (a === 0 && a + L - 1 === 13) continue;
+      const ids = [], wild = []; let miss = 0;
+      for (let r = a; r < a + L; r++) { if (at[r] != null) { ids.push(at[r]); if (isJoker(hand[at[r]])) wild.push(at[r]) } else miss++ }
+      if (!miss) cands.push({ ids, jk: 0, pure: true, seq: true });
+      if (miss && miss <= jokIdx.length && ids.length >= 1) cands.push({ ids, jk: miss, pure: false, seq: true });
+    }
+  }
+  // sets (same rank, different suits)
+  for (let r = 0; r < 13; r++) {
+    const ids = []; hand.forEach((c, i) => { if (!c.joker && c.r === r) ids.push(i) });
+    const m = ids.length;
+    for (let mask = 1; mask < (1 << m); mask++) {
+      const sub = ids.filter((_, k) => mask >> k & 1), suits = new Set(sub.map(i => hand[i].s));
+      if (suits.size !== sub.length || sub.length > 4) continue;
+      const jk = Math.max(0, 3 - sub.length);
+      if (jk <= jokIdx.length) cands.push({ ids: sub, jk, pure: false, seq: false });
+    }
+  }
+  const byCard = [...Array(n)].map(() => []);
+  cands.forEach(m => m.ids.forEach(i => byCard[i].push(m)));
+  const memo = new Map();
+  function f(mask, p, s) {
+    const key = mask * 8 + p * 4 + s;
+    if (memo.has(key)) return memo.get(key);
+    let first = -1;
+    for (let i = 0; i < n; i++) if (!(mask >> i & 1) && !hand[i].joker) { first = i; break }
+    let best;
+    if (first < 0) best = { cost: (p ? 0 : 1000) + (s >= 2 ? 0 : 500), picks: [] };
+    else {
+      const leave = f(mask | 1 << first, p, s);
+      best = { cost: leave.cost + val(hand[first]), picks: leave.picks };
+      for (const m of byCard[first]) {
+        if (m.ids.some(i => mask >> i & 1)) continue;
+        const free = jokIdx.filter(i => !(mask >> i & 1) && !m.ids.includes(i)).sort((a, b) => hand[b].joker - hand[a].joker);
+        if (free.length < m.jk) continue;
+        const use = free.slice(0, m.jk); let nm = mask; for (const i of [...m.ids, ...use]) nm |= 1 << i;
+        const r = f(nm, p || (m.pure ? 1 : 0), Math.min(2, s + (m.seq ? 1 : 0)));
+        if (r.cost < best.cost) best = { cost: r.cost, picks: [{ m, use }, ...r.picks] };
+      }
+    }
+    memo.set(key, best); return best;
+  }
+  const r = f(0, 0, 0);
+  const used = new Set(), melds = r.picks.map(({ m, use }) => { const ids = [...m.ids, ...use]; ids.forEach(i => used.add(i)); return { cards: ids.map(i => hand[i]), pure: m.pure, seq: m.seq } });
+  const dead = hand.filter((_, i) => !used.has(i));
+  // spare jokers join the first sequence
+  const spare = dead.filter(isJoker); const tgt = melds.find(m => m.seq) || melds[0];
+  if (tgt && spare.length) { tgt.cards.push(...spare); spare.forEach(c => dead.splice(dead.indexOf(c), 1)) }
+  const pure = melds.some(m => m.pure), seqs = melds.filter(m => m.seq).length;
+  return { melds, dead, pure, seqs, score: points(melds, dead, pure, seqs), valid: pure && seqs >= 2 && dead.length === 0 };
+}
+/** Rummy points: everything counts without a pure sequence; with one pure but no second sequence, all but the pure one count. */
+function points(melds, dead, pure, seqs) {
+  const sum = cs => cs.reduce((a, c) => a + val(c), 0);
+  let p;
+  if (!pure) p = sum([...melds.flatMap(m => m.cards), ...dead]);
+  else if (seqs < 2) p = sum([...melds.filter(m => !m.pure).flatMap(m => m.cards), ...dead]);
+  else p = sum(dead);
+  return Math.min(CFG.cap, p);
+}
+/** Checks one group the player made. */
+function groupKind(cs) {
+  if (cs.length < 3) return 'invalid';
+  const nat = cs.filter(c => !c.joker), ranks = cs.map(c => c.r);
+  const consecutive = (rs) => { const s = [...rs].sort((a, b) => a - b); return s.every((r, i) => !i || r === s[i - 1] + 1) };
+  const sameSuit = nat.length && nat.every(c => c.s === nat[0].s);
+  if (nat.length === cs.length && sameSuit && (consecutive(ranks) || consecutive(ranks.map(r => r === 0 ? 13 : r)))) return 'pure';
+  const real = cs.filter(c => !isJoker(c)), jk = cs.length - real.length;
+  if (real.length && real.every(c => c.s === real[0].s)) {
+    for (const hi of [false, true]) { const rs = real.map(c => hi && c.r === 0 ? 13 : c.r); if (new Set(rs).size === rs.length && Math.max(...rs) - Math.min(...rs) + 1 <= cs.length) return 'seq' }
+  }
+  if (cs.length <= 4 && real.length && real.every(c => c.r === real[0].r) && new Set(real.map(c => c.s)).size === real.length) return 'set';
+  if (!real.length && jk >= 3) return 'set';
+  return 'invalid';
+}
+function checkGroups(groups) {
+  const kinds = groups.map(groupKind), pure = kinds.includes('pure'), seqs = kinds.filter(k => k === 'pure' || k === 'seq').length;
+  const melds = groups.map((cs, i) => ({ cards: cs, pure: kinds[i] === 'pure', seq: kinds[i] === 'pure' || kinds[i] === 'seq', ok: kinds[i] !== 'invalid' }));
+  const dead = melds.filter(m => !m.ok).flatMap(m => m.cards);
+  return { kinds, valid: pure && seqs >= 2 && !dead.length, score: points(melds.filter(m => m.ok), dead, pure, seqs) };
+}
+
+/* ---------- game flow ---------- */
+let match = { you: 0, cpu: 0, round: 0 };
+function deal() {
+  const deck = C.deck(CFG.printedJokers);
+  let wildCard; do { wildCard = deck.pop() } while (wildCard.joker);
+  S = { mode: 'play', deck, wildCard, wild: wildCard.r, open: [], groups: [], cpu: [], turn: 'you', phase: 'draw', sel: new Set(), msg: '', think: 0, newCard: null, result: null };
+  S.deck.unshift(wildCard);
+  const you = []; for (let i = 0; i < 13; i++) { you.push(S.deck.pop()); S.cpu.push(S.deck.pop()) }
+  S.open.push(S.deck.pop());
+  S.groups = autoGroups(you);
+  match.round++;
+  S.msg = 'Your turn — tap the deck or the open card to draw';
+  K.sfx('card');
+}
+function autoGroups(hand) {
+  const r = solve(hand);
+  const dead = [...r.dead].sort((a, b) => (a.joker ? 9 : a.s) - (b.joker ? 9 : b.s) || a.r - b.r);
+  return [...r.melds.map(m => m.cards.sort((a, b) => (isJoker(a) - isJoker(b)) || a.r - b.r)), ...(dead.length ? [dead] : [])];
+}
+const hand = () => S.groups.flat();
+function drawCard(from) {
+  if (S.turn !== 'you' || S.phase !== 'draw') return;
+  if (from === 'deck' && !S.deck.length) reshuffle();
+  const c = from === 'deck' ? S.deck.pop() : S.open.pop(); if (!c) return;
+  S.groups.push([c]); S.newCard = c; S.phase = 'discard'; S.sel = new Set([c]);
+  S.msg = 'Group your cards, then select one card to discard'; K.sfx('card');
+}
+function reshuffle() { const top = S.open.pop(); S.deck = K.shuffle(S.open); S.open = [top] }
+function discard(declare) {
+  if (S.turn !== 'you' || S.phase !== 'discard' || S.sel.size !== 1) return;
+  const c = [...S.sel][0];
+  S.groups = S.groups.map(gr => gr.filter(x => x !== c)).filter(gr => gr.length);
+  S.open.push(c); S.sel.clear(); S.newCard = null; K.sfx('card');
+  if (declare) {
+    const chk = checkGroups(S.groups);
+    if (chk.valid) finish('you', 'You declared a valid show!');
+    else finish('cpu', 'Wrong show — your groups are not all valid', CFG.wrongDeclare);
+    return;
+  }
+  S.turn = 'cpu'; S.phase = 'draw'; S.think = CFG.cpuThink; S.msg = 'CPU is thinking…';
+}
+function cpuTurn() {
+  if (!S.deck.length) reshuffle();
+  const top = S.open[S.open.length - 1], base = solve(S.cpu).score;
+  let take = false;
+  if (top) { const withTop = bestDiscard([...S.cpu, top]); take = withTop.after.score < base && Math.random() > CFG.cpuMistake && withTop.card !== top }
+  const c = take ? S.open.pop() : S.deck.pop(); S.cpu.push(c);
+  const d = bestDiscard(S.cpu);
+  S.cpu.splice(S.cpu.indexOf(d.card), 1); S.open.push(d.card);
+  S.cpuLast = (take ? 'CPU took ' + C.name(c) : 'CPU drew from the deck') + ' and discarded ' + C.name(d.card);
+  K.sfx('card');
+  if (d.after.valid) { finish('cpu', 'CPU declared a valid show'); return }
+  S.turn = 'you'; S.phase = 'draw'; S.msg = S.cpuLast;
+}
+function bestDiscard(h) {
+  let best = null;
+  for (const c of h) {
+    if (isJoker(c)) continue;
+    const rest = h.filter(x => x !== c), after = solve(rest), sc = after.score + (after.valid ? -100 : 0) - val(c) * .01;
+    if (!best || sc < best.sc) best = { card: c, after, sc };
+  }
+  return best || { card: h[0], after: solve(h.slice(1)), sc: 0 };
+}
+function finish(winner, why, forced) {
+  const cpuR = solve(S.cpu), youR = checkGroups(S.groups);
+  const pts = forced ?? (winner === 'you' ? cpuR.score : youR.score);
+  match[winner] += pts;
+  S.mode = 'over'; S.result = { winner, why, pts, cpuMelds: cpuR }; K.sfx(winner === 'you' ? 'win' : 'lose');
+  if (winner === 'you') K.burst(W / 2, 300, '#ffd166', 40, 300);
+  K.best(match.you, 'points');
+}
+
+/* ---------- layout and input ---------- */
+const DECK = { x: 70, y: 168, w: 56, h: 80 }, OPEN = { x: 152, y: 168, w: 56, h: 80 };
+const BTN = { sort: { x: 10, y: 574, w: 80, h: 44 }, group: { x: 96, y: 574, w: 80, h: 44 }, discard: { x: 182, y: 574, w: 80, h: 44 }, declare: { x: 268, y: 574, w: 82, h: 44 } };
+function layout() {
+  const pos = []; let x = 8, y = 330, row = 0;
+  S.groups.forEach((gr, gi) => {
+    const wgt = CFG.cw + (gr.length - 1) * CFG.step;
+    if (x + wgt > W - 6 && x > 8) { x = 8; y += CFG.ch + 34; row++ }
+    gr.forEach((c, k) => pos.push({ c, gi, x: x + k * CFG.step, y }));
+    pos.push({ label: true, gi, x, y: y + CFG.ch + 14, w: wgt });
+    x += wgt + CFG.gap;
+  });
+  return pos;
+}
+K.on('down', (x, y) => {
+  if (S.mode === 'over') { deal(); return }
+  if (S.mode === 'title') { S.mode = 'play'; return }
+  if (S.turn !== 'you') return;
+  if (K.hit(DECK, x, y)) return drawCard('deck');
+  if (K.hit(OPEN, x, y) && S.open.length) return drawCard('open');
+  if (K.hit(BTN.sort, x, y)) { S.groups = autoGroups(hand()); S.sel.clear(); K.sfx('tap'); return }
+  if (K.hit(BTN.group, x, y)) { if (S.sel.size) { const picked = [...S.sel]; S.groups = S.groups.map(gr => gr.filter(c => !S.sel.has(c))).filter(gr => gr.length); S.groups.push(picked); S.sel.clear(); K.sfx('tap') } return }
+  if (K.hit(BTN.discard, x, y)) return discard(false);
+  if (K.hit(BTN.declare, x, y)) return discard(true);
+  const hitCard = layout().filter(p => !p.label && x >= p.x && x <= p.x + (CFG.step + 2) && y >= p.y - (S.sel.has(p.c) ? 8 : 0) && y <= p.y + CFG.ch);
+  const lastCard = layout().filter(p => !p.label && x >= p.x && x <= p.x + CFG.cw && y >= p.y - 8 && y <= p.y + CFG.ch).pop();
+  const p = hitCard.pop() || lastCard;
+  if (p) { S.sel.has(p.c) ? S.sel.delete(p.c) : S.sel.add(p.c); K.sfx('click') }
+});
+K.on('key', k => { if (k === 'Enter' && S.mode === 'over') deal(); if (k === 'd') drawCard('deck'); if (k === 's') S.groups = autoGroups(hand()) });
+
+/* ---------- update and draw ---------- */
+function update(dt) {
+  if (S.mode === 'play' && S.turn === 'cpu') { S.think -= dt; if (S.think <= 0) cpuTurn() }
+}
+const KIND = { pure: ['Pure sequence', '#51cf66'], seq: ['Sequence', '#4dabf7'], set: ['Set', '#b197fc'], invalid: ['Not a group', '#ff8787'] };
+function draw() {
+  g.drawImage(felt, 0, 0);
+  // wooden rail
+  g.fillStyle = K.vgrad(0, 46, ['#4a2c14', '#2e1a0b']); g.fillRect(0, 0, W, 46); g.fillStyle = '#c9a24a'; g.fillRect(0, 45, W, 2);
+  K.text('Joker Rummy', 12, 20, 15, '#f2d38a', 'left', 800, 'Georgia,serif');
+  K.text(`Round ${match.round} · You ${match.you} pts · CPU ${match.cpu} pts`, 12, 38, 11, '#e8d5ad', 'left', 600);
+  K.text('Best ' + K.best(), W - 12, 38, 11, '#e8d5ad', 'right', 600);
+  // CPU hand
+  K.text('CPU', W / 2, 66, 12, '#cfe8d8', 'center', 700);
+  S.cpu.forEach((c, i) => C.draw(c, 62 + i * 18, 74, 34, 48, { up: S.mode === 'over' }));
+  if (S.turn === 'cpu' && S.mode === 'play') K.text('thinking' + '.'.repeat(1 + Math.floor(K.t * 3) % 3), W / 2, 140, 12, '#ffd166', 'center', 700);
+  // piles
+  for (let i = 0; i < Math.min(4, S.deck.length); i++) C.draw(null, DECK.x - i * 1.2, DECK.y - i * 1.2, DECK.w, DECK.h, { up: false });
+  K.text('Deck ' + S.deck.length, DECK.x + DECK.w / 2, DECK.y + DECK.h + 16, 11, '#cfe8d8');
+  const top = S.open[S.open.length - 1];
+  if (top) C.draw(top, OPEN.x, OPEN.y, OPEN.w, OPEN.h, { wild: isJoker(top) }); else { K.rr(OPEN.x, OPEN.y, OPEN.w, OPEN.h, 6); g.strokeStyle = 'rgba(255,255,255,.3)'; g.stroke() }
+  K.text('Open', OPEN.x + OPEN.w / 2, OPEN.y + OPEN.h + 16, 11, '#cfe8d8');
+  if (S.turn === 'you' && S.phase === 'draw' && S.mode === 'play') { const a = .4 + Math.sin(K.t * 6) * .3; g.strokeStyle = `rgba(255,209,102,${a})`; g.lineWidth = 3; for (const b of [DECK, OPEN]) { K.rr(b.x - 4, b.y - 4, b.w + 8, b.h + 8, 9); g.stroke() } }
+  // wild joker
+  g.save(); g.translate(276, 210); g.rotate(.18); C.draw(S.wildCard, -26, -38, 52, 74, { wild: true }); g.restore();
+  K.text('Wild joker: ' + C.RANKS[S.wild] + 's', 276, 268, 11, '#ffd166', 'center', 800);
+  // message
+  K.rr(12, 286, W - 24, 28, 14); g.fillStyle = 'rgba(0,0,0,.3)'; g.fill();
+  K.text(S.msg, W / 2, 305, S.msg.length > 46 ? 11 : 12.5, '#fff', 'center', 700);
+  // player hand in groups
+  const chk = checkGroups(S.groups);
+  for (const p of layout()) {
+    if (p.label) { const [t, col] = KIND[chk.kinds[p.gi]]; K.rr(p.x, p.y - 9, p.w, 15, 7); g.fillStyle = col + '33'; g.fill(); K.text(t, p.x + p.w / 2, p.y + 2, 9.5, col, 'center', 800); continue }
+    C.draw(p.c, p.x, p.y, CFG.cw, CFG.ch, { sel: S.sel.has(p.c), wild: isJoker(p.c) && !p.c.joker });
+    if (p.c === S.newCard) K.circle(p.x + CFG.cw - 5, p.y + CFG.ch - 5, 4, '#ffd166');
+  }
+  K.text(`Your points: ${chk.score}` + (chk.valid ? '  ·  Ready to declare!' : ''), W / 2, 562, 12, chk.valid ? '#8ce99a' : '#e8d5ad', 'center', 800);
+  const mine = S.turn === 'you' && S.mode === 'play';
+  K.button(BTN.sort, 'Sort', { col: '#5c6370', size: 13 });
+  K.button(BTN.group, 'Group', { col: '#1c7ed6', size: 13, disabled: !S.sel.size });
+  K.button(BTN.discard, 'Discard', { col: '#e8590c', size: 13, disabled: !(mine && S.phase === 'discard' && S.sel.size === 1) });
+  K.button(BTN.declare, 'Declare', { col: '#2f9e44', size: 13, disabled: !(mine && S.phase === 'discard' && S.sel.size === 1) });
+  K.text('Tap cards to select · Group selected cards · Sort auto-arranges', W / 2, 632, 9.5, 'rgba(255,255,255,.55)', 'center', 600);
+  if (S.mode === 'title') K.panel('JOKER RUMMY', ['13-card rummy against the CPU', 'Make sequences and sets', 'Need 2 sequences, 1 of them pure', 'Jokers and wild jokers fill any gap', 'Tap to deal']);
+  if (S.mode === 'over') {
+    const R = S.result;
+    K.panel(R.winner === 'you' ? 'YOU WIN THE ROUND' : 'CPU WINS', [R.why, `${R.winner === 'you' ? 'CPU' : 'You'} lose ${R.pts} points`, `Total — You ${match.you} · CPU ${match.cpu}`, 'Tap to deal again'], { y: 150, accent: R.winner === 'you' ? '#8ce99a' : '#ff8787' });
+  }
+}
+deal(); match.round = 0; S.mode = 'title'; match.round = 1;
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

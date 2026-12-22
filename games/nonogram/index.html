@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pixel Logic</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Pixel Logic (nonogram) — the numbers tell you the runs of filled squares in each row and column. Reveal the picture. */
+const K = Kit({ id: 'nonogram', title: 'Pixel Logic', bg: '#e9ecef' });
+const { g, W, H } = K;
+const PICS = [
+  ['Heart', '#e64980', ['.##..##.', '########', '########', '########', '.######.', '..####..', '...##...', '........']],
+  ['House', '#e8590c', ['...##...', '..####..', '.######.', '########', '.##..##.', '.##..##.', '.######.', '.######.']],
+  ['Cat', '#495057', ['#......#', '##....##', '########', '#.####.#', '########', '.######.', '..####..', '..#..#..']],
+  ['Tree', '#2f9e44', ['...##...', '..####..', '.######.', '..####..', '.######.', '########', '...##...', '...##...']],
+  ['Boat', '#1971c2', ['...#....', '...##...', '...###..', '...####.', '...#....', '########', '.######.', '..####..']],
+  ['Key', '#f59f00', ['.###....', '#...#...', '#...####', '#...#.##', '.###..#.', '........', '........', '........']],
+  ['Rocket', '#7048e8', ['...##...', '..####..', '..#..#..', '..####..', '..####..', '.######.', '##.##.##', '#..##..#']],
+  ['Mushroom', '#c92a2a', ['..####..', '.##..##.', '########', '#.####.#', '########', '..#..#..', '..####..', '..####..']]
+];
+const N = 8, CS = 32, BX = 92, BY = 170;
+let lvl = 0; try { lvl = +localStorage.getItem('nono-level') || 0 } catch (e) {}
+let S;
+const runs = arr => { const o = []; let n = 0; for (const v of arr) { if (v) n++; else if (n) { o.push(n); n = 0 } } if (n) o.push(n); return o.length ? o : [0] };
+function newGame() {
+  const [name, col, rows] = PICS[lvl % PICS.length], sol = rows.flatMap(r => r.split('').map(ch => ch === '#'));
+  S = { name, col, sol, b: Array(64).fill(0), mode: 'play', cross: false, lives: 3, drag: null, t: 0 };
+  S.rowClue = [...Array(N)].map((_, r) => runs(sol.slice(r * N, r * N + N)));
+  S.colClue = [...Array(N)].map((_, c) => runs([...Array(N)].map((_, r) => sol[r * N + c])));
+}
+function mark(i) {
+  if (S.mode !== 'play' || S.b[i]) return;
+  const want = S.cross ? 2 : 1, right = S.sol[i] === (want === 1);
+  S.b[i] = right ? want : (S.sol[i] ? 1 : 2);
+  if (!right) { S.lives--; K.sfx('bad'); K.shake = .2; S.b[i] = S.sol[i] ? 1 : 2; S.bad = i; if (S.lives <= 0) { S.mode = 'lost'; K.sfx('lose') } } else K.sfx('click');
+  if (S.sol.every((v, k) => !v || S.b[k] === 1)) { S.mode = 'won'; K.best(lvl + 1); K.sfx('win'); K.burst(W / 2, 300, S.col, 40, 260) }
+}
+const cell = (x, y) => { const c = Math.floor((x - BX) / CS), r = Math.floor((y - BY) / CS); return c >= 0 && c < N && r >= 0 && r < N ? r * N + c : -1 };
+K.on('down', (x, y) => {
+  if (S.mode === 'won') { lvl++; try { localStorage.setItem('nono-level', lvl) } catch (e) {} newGame(); return }
+  if (S.mode === 'lost') { newGame(); return }
+  if (y > 470) { if (x < 180) S.cross = !S.cross; else newGame(); return }
+  const i = cell(x, y); if (i >= 0) { S.drag = true; mark(i) }
+});
+K.on('move', (x, y, down) => { if (down && S.drag) { const i = cell(x, y); if (i >= 0) mark(i) } });
+K.on('up', () => S.drag = null);
+function draw() {
+  g.fillStyle = K.vgrad(0, H, ['#f8f9fa', '#dee2e6']); g.fillRect(0, 0, W, H);
+  K.text('PIXEL LOGIC', W / 2, 40, 24, '#212529', 'center', 900);
+  K.text(`Puzzle ${lvl + 1} · ${'♥'.repeat(S.lives)}${'♡'.repeat(3 - S.lives)} · Solved ${K.best()}`, W / 2, 70, 14, '#495057', 'center', 700);
+  g.fillStyle = '#fff'; g.fillRect(BX, BY, CS * N, CS * N);
+  S.rowClue.forEach((cl, r) => { const done = S.sol.slice(r * N, r * N + N).every((v, c) => !v || S.b[r * N + c] === 1); K.text(cl.join(' '), BX - 8, BY + r * CS + CS / 2 + 5, 13, done ? '#adb5bd' : '#212529', 'right', 800) });
+  S.colClue.forEach((cl, c) => { const done = [...Array(N)].every((_, r) => !S.sol[r * N + c] || S.b[r * N + c] === 1); cl.forEach((v, k) => K.text(String(v), BX + c * CS + CS / 2, BY - 10 - (cl.length - 1 - k) * 16, 13, done ? '#adb5bd' : '#212529', 'center', 800)) });
+  S.b.forEach((v, i) => {
+    const x = BX + (i % N) * CS, y = BY + Math.floor(i / N) * CS;
+    if (v === 1 || (S.mode === 'won' && S.sol[i])) { g.fillStyle = S.mode === 'won' ? S.col : '#343a40'; g.fillRect(x + 1, y + 1, CS - 2, CS - 2) }
+    if (v === 2 && S.mode !== 'won') { g.strokeStyle = i === S.bad ? '#e03131' : '#adb5bd'; g.lineWidth = 2; g.beginPath(); g.moveTo(x + 8, y + 8); g.lineTo(x + CS - 8, y + CS - 8); g.moveTo(x + CS - 8, y + 8); g.lineTo(x + 8, y + CS - 8); g.stroke() }
+  });
+  for (let k = 0; k <= N; k++) { g.strokeStyle = k % 4 ? '#ced4da' : '#495057'; g.lineWidth = k % 4 ? 1 : 2; g.beginPath(); g.moveTo(BX + k * CS, BY); g.lineTo(BX + k * CS, BY + N * CS); g.moveTo(BX, BY + k * CS); g.lineTo(BX + N * CS, BY + k * CS); g.stroke() }
+  K.button({ x: 10, y: 490, w: 164, h: 46 }, S.cross ? 'Mode: ✕ mark' : 'Mode: ■ fill', { col: S.cross ? '#868e96' : '#343a40' });
+  K.button({ x: 186, y: 490, w: 164, h: 46 }, 'Restart', { col: '#7048e8' });
+  K.text('Drag to fill several squares at once', W / 2, 568, 12, '#868e96', 'center', 600);
+  if (S.mode === 'won') K.panel('IT’S A ' + S.name.toUpperCase() + '!', ['Puzzle ' + (lvl + 1) + ' solved', 'Tap for the next picture'], { y: 470, accent: S.col });
+  if (S.mode === 'lost') K.panel('OUT OF HEARTS', ['Three wrong squares', 'Tap to try again'], { accent: '#ff8787' });
+}
+newGame();
+K.expose(() => S);
+K.run(() => {}, draw);
+}
+</script>
+</body>
+</html>

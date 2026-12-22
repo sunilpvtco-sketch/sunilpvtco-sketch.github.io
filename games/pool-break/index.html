@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pool Break</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Pool Break — 8-ball vs CPU. Pot your group (solids or stripes), then the 8. Drag back from the cue ball and release. */
+const K = Kit({ id: 'pool-break', title: 'Pool Break', bg: '#1a0f07' });
+const { g, W, H } = K;
+const T = { x: 34, y: 96, w: 292, h: 470 }, R = 9, PR = 16;
+const COL = ['#fff', '#fcc419', '#1c7ed6', '#e03131', '#7048e8', '#f76707', '#2f9e44', '#862e2e', '#111', '#fcc419', '#1c7ed6', '#e03131', '#7048e8', '#f76707', '#2f9e44', '#862e2e'];
+const cloth = K.felt(T.w, T.h, '#0f7a45'), rail = K.wood(W, H, '#5c2e12', '#1f0e04', 80);
+const POCKETS = [[T.x, T.y], [T.x + T.w, T.y], [T.x - 3, T.y + T.h / 2], [T.x + T.w + 3, T.y + T.h / 2], [T.x, T.y + T.h], [T.x + T.w, T.y + T.h]];
+let S;
+function rack() {
+  const balls = [{ n: 0, x: W / 2, y: T.y + T.h * .75 }], order = [1, 9, 2, 10, 8, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15]; let k = 0;
+  for (let r = 0; r < 5; r++) for (let c = 0; c <= r; c++) balls.push({ n: order[k++], x: W / 2 + (c - r / 2) * R * 2.05, y: T.y + T.h * .28 - r * R * 1.8 });
+  balls.forEach(b => Object.assign(b, { vx: 0, vy: 0, in: false }));
+  return balls;
+}
+function newGame() { S = { balls: rack(), turn: 0, groups: [null, null], mode: 'title', aim: null, moving: false, potted: [], foul: false, msg: 'Your break — drag back from the white ball', think: 0, firstHit: null } }
+const cue = () => S.balls[0], group = n => n === 8 ? 8 : n < 8 ? 's' : 't';
+function shoot(vx, vy) { cue().vx = vx; cue().vy = vy; S.moving = true; S.potted = []; S.firstHit = null; K.sfx('hit') }
+function physics(dt) {
+  const B = S.balls.filter(b => !b.in), n = 4;
+  for (let s = 0; s < n; s++) {
+    const h = dt / n;
+    for (const b of B) {
+      b.x += b.vx * h; b.y += b.vy * h; const sp = Math.hypot(b.vx, b.vy); if (sp) { const ns = Math.max(0, sp - (sp * .5 + 30) * h); b.vx *= ns / sp; b.vy *= ns / sp }
+      for (const [px, py] of POCKETS) if (K.dist(b.x, b.y, px, py) < PR) { b.in = true; b.vx = b.vy = 0; S.potted.push(b.n); K.sfx('pop') }
+      if (b.in) continue;
+      if (b.x < T.x + R) { b.x = T.x + R; b.vx = Math.abs(b.vx) * .8 } if (b.x > T.x + T.w - R) { b.x = T.x + T.w - R; b.vx = -Math.abs(b.vx) * .8 }
+      if (b.y < T.y + R) { b.y = T.y + R; b.vy = Math.abs(b.vy) * .8 } if (b.y > T.y + T.h - R) { b.y = T.y + T.h - R; b.vy = -Math.abs(b.vy) * .8 }
+    }
+    for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) {
+      const a = B[i], c = B[j]; if (a.in || c.in) continue; const d = K.dist(a.x, a.y, c.x, c.y); if (d >= R * 2 || !d) continue;
+      const nx = (c.x - a.x) / d, ny = (c.y - a.y) / d, ov = R * 2 - d; a.x -= nx * ov / 2; a.y -= ny * ov / 2; c.x += nx * ov / 2; c.y += ny * ov / 2;
+      const rel = (a.vx - c.vx) * nx + (a.vy - c.vy) * ny; if (rel <= 0) continue;
+      a.vx -= rel * nx * .96; a.vy -= rel * ny * .96; c.vx += rel * nx * .96; c.vy += rel * ny * .96;
+      if (S.firstHit == null && (a.n === 0 || c.n === 0)) S.firstHit = a.n === 0 ? c.n : a.n; if (rel > 80) K.sfx('click');
+    }
+  }
+  return B.every(b => b.in || Math.hypot(b.vx, b.vy) < 4);
+}
+function resolve() {
+  const p = S.turn, pots = S.potted.filter(n => n), cueIn = S.potted.includes(0), mine = S.groups[p];
+  if (!mine && pots.length && pots[0] !== 8) { S.groups[p] = group(pots[0]); S.groups[1 - p] = S.groups[p] === 's' ? 't' : 's' }
+  const g2 = S.groups[p], left = S.balls.filter(b => !b.in && b.n && group(b.n) === g2).length;
+  if (pots.includes(8)) { const legal = g2 && left === 0 && !cueIn; return end(legal ? p : 1 - p, legal ? 'potted the 8 ball' : 'potted the 8 too early') }
+  const foul = cueIn || S.firstHit == null || (g2 && S.firstHit !== 8 && group(S.firstHit) !== g2 && !(left === 0 && S.firstHit === 8));
+  if (cueIn) { const c = cue(); c.in = false; c.x = W / 2; c.y = T.y + T.h * .75; c.vx = c.vy = 0 }
+  const keep = !foul && pots.some(n => group(n) === S.groups[p]);
+  S.msg = foul ? (p ? 'CPU fouled — your turn' : 'Foul — CPU’s turn') : keep ? (p ? 'CPU potted one and goes again' : 'Nice pot! Go again') : (p ? 'Your turn' : 'CPU’s turn');
+  if (!keep) S.turn = 1 - p; if (S.turn === 1) S.think = 1;
+}
+function end(w, why) { S.mode = 'over'; S.winner = w; S.why = why; if (w === 0) { K.best(K.best() + 1); K.sfx('win') } else K.sfx('lose') }
+function cpuShot() {
+  const c = cue(), g2 = S.groups[1], targets = S.balls.filter(b => !b.in && b.n && (g2 ? (S.balls.filter(x => !x.in && x.n && group(x.n) === g2).length ? group(b.n) === g2 : b.n === 8) : b.n !== 8));
+  let best = null;
+  for (const b of targets) for (const [px, py] of POCKETS) {
+    const dx = px - b.x, dy = py - b.y, d = Math.hypot(dx, dy), gx = b.x - dx / d * R * 2, gy = b.y - dy / d * R * 2;
+    const ax = gx - c.x, ay = gy - c.y, ad = Math.hypot(ax, ay), cut = Math.acos(K.clamp((ax * dx + ay * dy) / (ad * d), -1, 1));
+    if (cut > 1.2) continue; const sc = cut * 200 + d + ad * .4; if (!best || sc < best.sc) best = { sc, ax, ay, ad, d };
+  }
+  if (!best) { const b = targets[0] || S.balls.find(x => !x.in && x.n); best = { ax: b.x - c.x, ay: b.y - c.y, ad: K.dist(b.x, b.y, c.x, c.y), d: 200 } }
+  const a = Math.atan2(best.ay, best.ax) + K.rand(-.03, .03), sp = K.clamp(260 + best.ad * 1.2 + best.d * 1.4, 300, 900);
+  shoot(Math.cos(a) * sp, Math.sin(a) * sp);
+}
+K.on('down', (x, y) => { if (S.mode === 'title') { S.mode = 'play'; return } if (S.mode === 'over') return newGame(); if (!S.moving && S.turn === 0) S.aim = { x, y } });
+K.on('move', (x, y, d) => { if (S.aim && d) { S.aim.x = x; S.aim.y = y } });
+K.on('up', () => { const a = S.aim; S.aim = null; if (!a || S.moving) return; const c = cue(), dx = c.x - a.x, dy = c.y - a.y, d = Math.hypot(dx, dy); if (d < 12) return; const p = Math.min(1, d / 160) * 1000; shoot(dx / d * p, dy / d * p) });
+function update(dt) {
+  if (S.mode !== 'play') return;
+  if (S.moving) { if (physics(dt)) { S.moving = false; resolve() } return }
+  if (S.turn === 1) { S.think -= dt; if (S.think <= 0) cpuShot() }
+}
+function ball(b) {
+  const x = b.x, y = b.y; g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.arc(x + 2, y + 3, R, 0, 7); g.fill();
+  if (b.n > 8) { K.circle(x, y, R, '#fff'); g.save(); g.beginPath(); g.arc(x, y, R, 0, 7); g.clip(); g.fillStyle = COL[b.n]; g.fillRect(x - R, y - R * .5, R * 2, R); g.restore() } else K.circle(x, y, R, COL[b.n]);
+  if (b.n) { K.circle(x, y, R * .45, '#fff'); K.text(String(b.n), x, y + 3, 8, '#111', 'center', 900) }
+  K.circle(x - R * .35, y - R * .35, R * .25, 'rgba(255,255,255,.6)');
+}
+function draw() {
+  g.drawImage(rail, 0, 0);
+  K.shadow(20, 8); K.rr(T.x - 18, T.y - 18, T.w + 36, T.h + 36, 18); g.fillStyle = '#3b1d0a'; g.fill(); K.noShadow();
+  g.drawImage(cloth, T.x, T.y);
+  for (const [px, py] of POCKETS) { K.circle(px, py, PR, '#0a0a0a'); g.strokeStyle = '#a0662e'; g.lineWidth = 2; g.beginPath(); g.arc(px, py, PR + 1, 0, 7); g.stroke() }
+  for (let k = 1; k < 4; k++) { K.circle(T.x - 9, T.y + T.h * k / 4, 2.5, '#f1e3c4'); K.circle(T.x + T.w + 9, T.y + T.h * k / 4, 2.5, '#f1e3c4') }
+  g.strokeStyle = 'rgba(255,255,255,.15)'; g.beginPath(); g.moveTo(T.x, T.y + T.h * .75); g.lineTo(T.x + T.w, T.y + T.h * .75); g.stroke();
+  S.balls.filter(b => !b.in).forEach(ball);
+  const c = cue();
+  if (S.aim && !S.moving) {
+    const dx = c.x - S.aim.x, dy = c.y - S.aim.y, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d, p = Math.min(1, d / 160);
+    g.strokeStyle = 'rgba(255,255,255,.45)'; g.setLineDash([5, 6]); g.lineWidth = 1.5; g.beginPath(); g.moveTo(c.x, c.y); g.lineTo(c.x + ux * 300, c.y + uy * 300); g.stroke(); g.setLineDash([]);
+    g.strokeStyle = '#d9a066'; g.lineWidth = 6; g.lineCap = 'round'; g.beginPath(); g.moveTo(c.x - ux * (14 + p * 50), c.y - uy * (14 + p * 50)); g.lineTo(c.x - ux * (220 + p * 50), c.y - uy * (220 + p * 50)); g.stroke();
+    K.rr(W / 2 - 60, 584, 120, 10, 5); g.fillStyle = 'rgba(0,0,0,.5)'; g.fill(); K.rr(W / 2 - 60, 584, 120 * p, 10, 5); g.fillStyle = `hsl(${120 - p * 120},80%,55%)`; g.fill();
+  }
+  const grp = S.groups[0] ? (S.groups[0] === 's' ? 'Solids 1–7' : 'Stripes 9–15') : 'Open table';
+  K.bar('You: ' + grp, S.turn ? 'CPU' : 'YOUR SHOT', 'Wins ' + K.best(), { bg: 'rgba(0,0,0,.55)' });
+  K.text(S.msg, W / 2, 70, 13, '#fff', 'center', 800);
+  S.balls.filter(b => b.in && b.n).forEach((b, i) => { const s = S.groups[0] && group(b.n) === S.groups[0]; ball({ n: b.n, x: 20 + i * 22, y: s ? 612 : 632 }) });
+  if (S.mode === 'title') K.panel('POOL BREAK', ['8-ball against the CPU', 'Drag back from the white ball', 'Pot your group, then the black 8', 'Tap to break']);
+  if (S.mode === 'over') K.panel(S.winner ? 'CPU WINS' : 'YOU WIN!', [(S.winner ? 'The CPU ' : 'You ') + S.why, 'Wins: ' + K.best(), 'Tap to rack again'], { accent: S.winner ? '#ff8787' : '#ffd43b' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

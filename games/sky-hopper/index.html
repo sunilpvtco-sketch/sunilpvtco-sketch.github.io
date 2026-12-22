@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sky Hopper</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Sky Hopper — tap to flap your little bird between the bamboo poles. One point per gap. */
+const K = Kit({ id: 'sky-hopper', title: 'Sky Hopper', bg: '#74c0fc' });
+const { g, W, H } = K;
+const CFG = { gravity: 1300, flap: 380, speed: 150, gap: 150, spacing: 200 };
+const GROUND = 570;
+const hills = (() => { const c = document.createElement('canvas'); c.width = W * 2; c.height = 200; const x = c.getContext('2d'); for (const [col, base, amp] of [['#a9e34b', 120, 40], ['#82c91e', 150, 30]]) { x.fillStyle = col; x.beginPath(); x.moveTo(0, 200); for (let t = 0; t <= W * 2; t += 10) x.lineTo(t, base - Math.abs(Math.sin(t / 90)) * amp); x.lineTo(W * 2, 200); x.fill() } return c })();
+const bamboo = K.wood(40, 600, '#74b816', '#2b8a3e', 20, true);
+let S;
+function newGame() { S = { y: 300, vy: 0, pipes: [], score: 0, mode: 'title', dist: 0, wing: 0, clouds: [...Array(5)].map(() => ({ x: K.rand(0, W), y: K.rand(40, 260), s: K.rand(.6, 1.2) })) } }
+function flap() { if (S.mode === 'over') { if (S.overT > .4) newGame(); return } if (S.mode === 'title') S.mode = 'play'; S.vy = -CFG.flap; S.wing = 1; K.sfx('jump') }
+K.on('down', flap); K.on('key', k => { if (k === ' ' || k === 'ArrowUp') flap() });
+function update(dt) {
+  for (const c of S.clouds) { c.x -= 12 * c.s * dt; if (c.x < -80) c.x = W + 40 }
+  S.wing = Math.max(0, S.wing - dt * 4);
+  if (S.mode === 'title') { S.y = 300 + Math.sin(K.t * 3) * 10; return }
+  if (S.mode === 'over') { S.overT += dt; if (S.y < GROUND - 14) { S.vy += CFG.gravity * dt; S.y += S.vy * dt } return }
+  S.vy += CFG.gravity * dt; S.y += S.vy * dt; S.dist += CFG.speed * dt;
+  const last = S.pipes[S.pipes.length - 1];
+  if (!last || last.x < W - CFG.spacing) S.pipes.push({ x: W + 40, gy: K.rand(150, 440), passed: false });
+  for (const p of S.pipes) {
+    p.x -= CFG.speed * dt;
+    if (!p.passed && p.x + 30 < 90) { p.passed = true; S.score++; K.sfx('coin') }
+    if (90 + 14 > p.x && 90 - 14 < p.x + 56 && (S.y - 12 < p.gy - CFG.gap / 2 || S.y + 12 > p.gy + CFG.gap / 2)) crash();
+  }
+  S.pipes = S.pipes.filter(p => p.x > -80);
+  if (S.y > GROUND - 14 || S.y < -20) crash();
+}
+function crash() { if (S.mode !== 'play') return; S.mode = 'over'; S.overT = 0; K.shake = .3; K.sfx('hit'); K.best(S.score) }
+function pole(x, y1, y2, top) {
+  g.drawImage(bamboo, 0, 0, 40, Math.max(1, y2 - y1), x + 8, y1, 40, y2 - y1);
+  g.fillStyle = 'rgba(0,0,0,.15)'; g.fillRect(x + 36, y1, 12, y2 - y1);
+  for (let y = y1 + 30; y < y2; y += 50) { g.fillStyle = '#5c940d'; g.fillRect(x + 6, y, 44, 5) }
+  K.rr(x, top ? y2 - 20 : y1, 56, 20, 6); g.fillStyle = '#66a80f'; g.fill(); g.fillStyle = 'rgba(255,255,255,.25)'; g.fillRect(x + 4, (top ? y2 - 18 : y1 + 2), 48, 4);
+}
+function bird(x, y) {
+  g.save(); g.translate(x, y); g.rotate(K.clamp(S.vy / 600, -.5, 1));
+  K.circle(0, 0, 15, '#ffd43b'); K.circle(-4, 4, 9, '#fab005');
+  g.fillStyle = '#fff3bf'; g.beginPath(); g.ellipse(-4, -2 + S.wing * -6, 9, 5, -.6 + S.wing, 0, 7); g.fill();
+  K.circle(6, -5, 5, '#fff'); K.circle(7.5, -5, 2.4, '#212529');
+  g.fillStyle = '#f76707'; g.beginPath(); g.moveTo(12, -1); g.lineTo(21, 2); g.lineTo(12, 5); g.fill();
+  g.restore();
+}
+function draw() {
+  g.fillStyle = K.vgrad(0, H, ['#4dabf7', '#a5d8ff', '#e7f5ff']); g.fillRect(0, 0, W, H);
+  K.circle(290, 90, 34, '#fff3bf');
+  for (const c of S.clouds) { g.fillStyle = 'rgba(255,255,255,.9)'; for (const [dx, dy, r] of [[0, 0, 22], [22, 4, 18], [-20, 6, 16], [8, -10, 16]]) K.circle(c.x + dx * c.s, c.y + dy * c.s, r * c.s, '#fff') }
+  g.drawImage(hills, -(S.dist * .3 % W), GROUND - 200);
+  for (const p of S.pipes) { pole(p.x, -10, p.gy - CFG.gap / 2, true); pole(p.x, p.gy + CFG.gap / 2, GROUND, false) }
+  g.fillStyle = '#d9a066'; g.fillRect(0, GROUND, W, H - GROUND); g.fillStyle = '#94d82d'; g.fillRect(0, GROUND, W, 14);
+  g.fillStyle = '#74b816'; for (let x = -(S.dist % 24); x < W; x += 24) { g.beginPath(); g.moveTo(x, GROUND + 14); g.lineTo(x + 12, GROUND + 22); g.lineTo(x + 24, GROUND + 14); g.fill() }
+  bird(90, S.y);
+  if (S.mode === 'play' || S.mode === 'over') { g.lineWidth = 6; g.strokeStyle = '#1864ab'; g.font = '900 52px system-ui'; g.textAlign = 'center'; g.strokeText(String(S.score), W / 2, 110); K.text(String(S.score), W / 2, 110, 52, '#fff', 'center', 900) }
+  if (S.mode === 'title') K.panel('SKY HOPPER', ['Tap to flap', 'Fly through the bamboo gaps', 'Best ' + K.best(), 'Tap to start'], { accent: '#ffd43b' });
+  if (S.mode === 'over' && S.overT > .4) K.panel('OUCH!', [`Score ${S.score}`, 'Best ' + K.best(), 'Tap to fly again'], { accent: '#ffd43b' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blackjack 21</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Blackjack 21 — six-deck shoe, dealer stands on 17, blackjack pays 3:2, double down. */
+const K = Kit({ id: 'blackjack', title: 'Blackjack 21', bg: '#0c3b23' });
+const { g, W, H } = K, C = K.cards;
+const CFG = { decks: 6, start: 500, chips: [10, 25, 100], bjPays: 1.5, dealerStand: 17 };
+const felt = K.felt(W, H, '#126b3d');
+let S = { mode: 'bet', bank: CFG.start, bet: 0, shoe: [], dealer: [], player: [], msg: 'Tap chips to bet, then DEAL', hide: true, t: 0, queue: [] };
+try { S.bank = +localStorage.getItem('bj-bank') || CFG.start } catch (e) {}
+const save = () => { try { localStorage.setItem('bj-bank', S.bank) } catch (e) {} };
+
+const value = h => { let v = 0, a = 0; for (const c of h) { v += c.r === 0 ? 11 : Math.min(10, c.r + 1); if (c.r === 0) a++ } while (v > 21 && a) { v -= 10; a-- } return v };
+const isBJ = h => h.length === 2 && value(h) === 21;
+function draw1() { if (S.shoe.length < 20) { S.shoe = C.deck(0, CFG.decks); K.float('Shuffling the shoe', W / 2, 320, '#fff', 14) } return S.shoe.pop() }
+function deal() {
+  if (!S.bet) { S.msg = 'Place a bet first'; return }
+  S.dealer = [draw1(), draw1()]; S.player = [draw1(), draw1()]; S.hide = true; S.mode = 'play'; S.doubled = false; K.sfx('card');
+  if (isBJ(S.player) || isBJ(S.dealer)) settle();
+  else S.msg = 'Hit, stand or double?';
+}
+function hit() { S.player.push(draw1()); K.sfx('card'); if (value(S.player) > 21) settle(); else if (value(S.player) === 21) stand() }
+function stand() { S.mode = 'dealer'; S.hide = false; S.t = .5 }
+function dbl() { if (S.bank < S.bet || S.player.length !== 2) return; S.bank -= S.bet; S.bet *= 2; S.doubled = true; S.player.push(draw1()); K.sfx('card'); value(S.player) > 21 ? settle() : stand() }
+function settle() {
+  S.hide = false;
+  const p = value(S.player), d = value(S.dealer); let win = 0, msg;
+  if (p > 21) msg = 'Bust! You lose';
+  else if (isBJ(S.player) && !isBJ(S.dealer)) { win = S.bet + S.bet * CFG.bjPays; msg = 'BLACKJACK! Pays 3 to 2' }
+  else if (isBJ(S.dealer) && !isBJ(S.player)) msg = 'Dealer has blackjack';
+  else if (d > 21) { win = S.bet * 2; msg = 'Dealer busts — you win!' }
+  else if (p > d) { win = S.bet * 2; msg = `You win, ${p} beats ${d}` }
+  else if (p === d) { win = S.bet; msg = 'Push — bet returned' }
+  else msg = `Dealer wins, ${d} beats ${p}`;
+  S.bank += win; S.result = win - S.bet; S.msg = msg; S.mode = 'done'; S.lastBet = S.doubled ? S.bet / 2 : S.bet; S.bet = 0;
+  if (win > 0 && S.result > 0) { K.sfx('win'); K.burst(W / 2, 420, '#ffd166', 30, 240) } else if (S.result < 0) K.sfx('lose'); else K.sfx('tap');
+  if (S.bank <= 0) { S.bank = CFG.start; S.msg += ' — bank refilled to 500' }
+  K.best(S.bank); save();
+}
+function update(dt) {
+  if (S.mode !== 'dealer') return;
+  S.t -= dt; if (S.t > 0) return; S.t = .55;
+  if (value(S.dealer) < CFG.dealerStand) { S.dealer.push(draw1()); K.sfx('card') } else settle();
+}
+const CHIP = CFG.chips.map((v, i) => ({ v, x: 40 + i * 72, y: 552, r: 28 }));
+const B = { deal: { x: 250, y: 528, w: 98, h: 48 }, hit: { x: 12, y: 528, w: 104, h: 48 }, stand: { x: 128, y: 528, w: 104, h: 48 }, double: { x: 244, y: 528, w: 104, h: 48 }, clear: { x: 250, y: 584, w: 98, h: 36 } };
+K.on('down', (x, y) => {
+  if (S.mode === 'bet' || S.mode === 'done') {
+    if (S.mode === 'done') { S.mode = 'bet'; S.dealer = []; S.player = []; S.msg = 'Tap chips to bet, then DEAL'; if (S.lastBet && S.bank >= S.lastBet && !K.hit(B.clear, x, y)) { S.bet = S.lastBet; S.bank -= S.bet } return }
+    for (const c of CHIP) if (K.dist(x, y, c.x, c.y) < c.r && S.bank >= c.v) { S.bank -= c.v; S.bet += c.v; K.sfx('coin'); return }
+    if (K.hit(B.deal, x, y)) deal();
+    if (K.hit(B.clear, x, y)) { S.bank += S.bet; S.bet = 0 }
+  } else if (S.mode === 'play') { if (K.hit(B.hit, x, y)) hit(); if (K.hit(B.stand, x, y)) stand(); if (K.hit(B.double, x, y)) dbl() }
+});
+K.on('key', k => { if (S.mode === 'play') { if (k === 'h') hit(); if (k === 's') stand(); if (k === 'd') dbl() } else if (k === 'Enter' || k === ' ') { if (S.mode === 'done') { S.mode = 'bet'; S.dealer = []; S.player = [] } else deal() } });
+function chip(x, y, v, r = 28) {
+  const col = { 10: '#1971c2', 25: '#2f9e44', 100: '#212529' }[v] || '#c92a2a';
+  K.shadow(6, 3); K.circle(x, y, r, col); K.noShadow();
+  g.strokeStyle = '#fff'; g.lineWidth = 5; g.setLineDash([7, 7]); g.beginPath(); g.arc(x, y, r - 4, 0, 7); g.stroke(); g.setLineDash([]);
+  K.circle(x, y, r - 11, '#fff'); K.text(String(v), x, y + 5, 13, col, 'center', 900);
+}
+function hand(h, y, hide) {
+  const w = 62, hh = 88, total = w + (h.length - 1) * 30, x0 = W / 2 - total / 2;
+  h.forEach((c, i) => C.draw(c, x0 + i * 30, y, w, hh, { up: !(hide && i === 1) }));
+}
+function draw() {
+  g.drawImage(felt, 0, 0);
+  g.strokeStyle = 'rgba(255,230,160,.35)'; g.lineWidth = 2; g.beginPath(); g.ellipse(W / 2, 40, 240, 300, 0, .25, Math.PI - .25); g.stroke();
+  K.text('BLACKJACK PAYS 3 TO 2', W / 2, 300, 14, 'rgba(255,230,160,.6)', 'center', 800, 'Georgia,serif');
+  K.text('Dealer must stand on 17', W / 2, 318, 11, 'rgba(255,230,160,.5)', 'center', 600, 'Georgia,serif');
+  K.bar('Bank ' + S.bank, 'BLACKJACK 21', 'Best ' + K.best(), { bg: 'rgba(0,0,0,.35)' });
+  if (S.dealer.length) { hand(S.dealer, 90, S.hide); K.text('Dealer ' + (S.hide ? '?' : value(S.dealer)), W / 2, 200, 14, '#fff', 'center', 800) }
+  if (S.player.length) { hand(S.player, 360, false); K.text('You ' + value(S.player), W / 2, 470, 16, '#ffd166', 'center', 900) }
+  if (S.bet) { chip(W / 2, 340 - (S.player.length ? 0 : 0), S.bet >= 100 ? 100 : S.bet >= 25 ? 25 : 10, 22); K.text('Bet ' + S.bet, W / 2 + 40, 345, 14, '#fff', 'left', 800) }
+  K.rr(16, 222, W - 32, 34, 17); g.fillStyle = 'rgba(0,0,0,.35)'; g.fill(); K.text(S.msg, W / 2, 245, 14, S.mode === 'done' && S.result > 0 ? '#8ce99a' : '#fff', 'center', 800);
+  if (S.mode === 'bet') { CHIP.forEach(c => chip(c.x, c.y, c.v)); K.button(B.deal, 'DEAL', { col: '#e8590c', disabled: !S.bet }); K.button(B.clear, 'Clear bet', { col: '#495057', size: 12, disabled: !S.bet }) }
+  if (S.mode === 'play') { K.button(B.hit, 'HIT', { col: '#2f9e44' }); K.button(B.stand, 'STAND', { col: '#c92a2a' }); K.button(B.double, 'DOUBLE', { col: '#1971c2', disabled: S.player.length !== 2 || S.bank < S.bet }) }
+  if (S.mode === 'done') K.text('Tap to play the next hand (same bet)', W / 2, 560, 13, '#fff', 'center', 700);
+}
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

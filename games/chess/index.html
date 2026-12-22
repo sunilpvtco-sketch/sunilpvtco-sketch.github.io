@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chess</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Chess vs CPU — full rules (castling, en passant, promotion, check, mate, stalemate) and an alpha-beta search. */
+const K = Kit({ id: 'chess', title: 'Chess', bg: '#2b1d12' });
+const { g, W, H } = K;
+const SQ = 44, BX = (W - SQ * 8) / 2, BY = 120;
+const VAL = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 };
+const GLYPH = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+const center = i => { const r = i >> 3, c = i & 7; return 14 - (Math.abs(3.5 - r) + Math.abs(3.5 - c)) * 4 };
+const woodL = K.wood(SQ, SQ, '#ecd3a5', '#a87b4f', 18, true), woodD = K.wood(SQ, SQ, '#a8743f', '#4f2e12', 18, true), frame = K.wood(W, 400, '#5c3a1c', '#1f1106', 60);
+let depth = 2; try { depth = +localStorage.getItem('chess-depth') || 2 } catch (e) {}
+const isW = p => p !== '.' && p === p.toUpperCase();
+const col = p => p === '.' ? null : isW(p) ? 'w' : 'b';
+let S;
+function newGame() {
+  const b = 'rnbqkbnrpppppppp' + '.'.repeat(32) + 'PPPPPPPPRNBQKBNR';
+  S = { pos: { b: b.split(''), turn: 'w', cr: 'KQkq', ep: -1 }, sel: -1, moves: [], last: null, history: [], mode: 'play', think: 0, msg: 'Your move (white)' };
+}
+const DIRS = { n: [-17, -15, -10, -6, 6, 10, 15, 17], b: [-9, -7, 7, 9], r: [-8, -1, 1, 8], q: [-9, -8, -7, -1, 1, 7, 8, 9], k: [-9, -8, -7, -1, 1, 7, 8, 9] };
+const okStep = (from, to, d) => to >= 0 && to < 64 && Math.abs((to & 7) - (from & 7)) <= 2 && (Math.abs(d) !== 1 && Math.abs(d) !== 9 && Math.abs(d) !== 7 || Math.abs((to & 7) - (from & 7)) === 1);
+function attacked(b, sq, by) {
+  const r = sq >> 3, c = sq & 7;
+  const pd = by === 'w' ? 1 : -1; for (const dc of [-1, 1]) { const rr = r + pd, cc = c + dc; if (rr >= 0 && rr < 8 && cc >= 0 && cc < 8 && b[rr * 8 + cc] === (by === 'w' ? 'P' : 'p')) return true }
+  for (const d of DIRS.n) { const t = sq + d; if (t >= 0 && t < 64 && Math.abs((t & 7) - c) <= 2 && b[t] === (by === 'w' ? 'N' : 'n')) return true }
+  for (const d of DIRS.k) { const t = sq + d; if (t >= 0 && t < 64 && Math.abs((t & 7) - c) <= 1 && b[t] === (by === 'w' ? 'K' : 'k')) return true }
+  for (const [ds, ps] of [[DIRS.b, 'bq'], [DIRS.r, 'rq']]) for (const d of ds) {
+    let t = sq, pc = c;
+    while (true) { t += d; const tc = t & 7; if (t < 0 || t >= 64 || Math.abs(tc - pc) > 1) break; pc = tc; const p = b[t]; if (p !== '.') { if (col(p) === by && ps.includes(p.toLowerCase())) return true; break } }
+  }
+  return false;
+}
+function gen(pos) {
+  const { b, turn } = pos, out = [], fwd = turn === 'w' ? -8 : 8, start = turn === 'w' ? 6 : 1, last = turn === 'w' ? 0 : 7;
+  for (let i = 0; i < 64; i++) {
+    const p = b[i]; if (col(p) !== turn) continue; const t = p.toLowerCase(), r = i >> 3, c = i & 7;
+    if (t === 'p') {
+      const f = i + fwd;
+      if (b[f] === '.') { out.push({ f: i, t: f, promo: (f >> 3) === last }); if (r === start && b[f + fwd] === '.') out.push({ f: i, t: f + fwd, double: true }) }
+      for (const dc of [-1, 1]) { const cc = c + dc; if (cc < 0 || cc > 7) continue; const x = f + dc; if ((b[x] !== '.' && col(b[x]) !== turn) || x === pos.ep) out.push({ f: i, t: x, promo: (x >> 3) === last, ep: x === pos.ep }) }
+    } else if (t === 'n' || t === 'k') {
+      for (const d of DIRS[t]) { const x = i + d; if (x < 0 || x >= 64 || Math.abs((x & 7) - c) > (t === 'n' ? 2 : 1)) continue; if (col(b[x]) !== turn) out.push({ f: i, t: x }) }
+      if (t === 'k') {
+        const opp = turn === 'w' ? 'b' : 'w', home = turn === 'w' ? 60 : 4, [ks, qs] = turn === 'w' ? ['K', 'Q'] : ['k', 'q'];
+        if (i === home && !attacked(b, home, opp)) {
+          if (pos.cr.includes(ks) && b[home + 1] === '.' && b[home + 2] === '.' && !attacked(b, home + 1, opp) && !attacked(b, home + 2, opp)) out.push({ f: i, t: home + 2, castle: 'k' });
+          if (pos.cr.includes(qs) && b[home - 1] === '.' && b[home - 2] === '.' && b[home - 3] === '.' && !attacked(b, home - 1, opp) && !attacked(b, home - 2, opp)) out.push({ f: i, t: home - 2, castle: 'q' });
+        }
+      }
+    } else for (const d of DIRS[t]) { let x = i, pc = c; while (true) { x += d; const xc = x & 7; if (x < 0 || x >= 64 || Math.abs(xc - pc) > 1) break; pc = xc; if (b[x] === '.') out.push({ f: i, t: x }); else { if (col(b[x]) !== turn) out.push({ f: i, t: x }); break } } }
+  }
+  return out;
+}
+function make(pos, m) {
+  const b = pos.b.slice(), p = b[m.f]; let cr = pos.cr;
+  m.cap = m.ep ? b[m.t + (pos.turn === 'w' ? 8 : -8)] : b[m.t];
+  b[m.t] = m.promo ? (pos.turn === 'w' ? 'Q' : 'q') : p; b[m.f] = '.';
+  if (m.ep) b[m.t + (pos.turn === 'w' ? 8 : -8)] = '.';
+  if (m.castle) { const home = m.f; if (m.castle === 'k') { b[home + 1] = b[home + 3]; b[home + 3] = '.' } else { b[home - 1] = b[home - 4]; b[home - 4] = '.' } }
+  if (p === 'K') cr = cr.replace(/[KQ]/g, ''); if (p === 'k') cr = cr.replace(/[kq]/g, '');
+  for (const [sq, ch] of [[63, 'K'], [56, 'Q'], [7, 'k'], [0, 'q']]) if (m.f === sq || m.t === sq) cr = cr.replace(ch, '');
+  return { b, turn: pos.turn === 'w' ? 'b' : 'w', cr, ep: m.double ? (m.f + m.t) / 2 : -1 };
+}
+const kingSq = (b, c) => b.indexOf(c === 'w' ? 'K' : 'k');
+function legal(pos) { return gen(pos).filter(m => { const n = make(pos, m); return !attacked(n.b, kingSq(n.b, pos.turn), n.turn) }) }
+function evaluate(pos) {
+  let s = 0;
+  pos.b.forEach((p, i) => {
+    if (p === '.') return; const t = p.toLowerCase(), sign = isW(p) ? 1 : -1;
+    let v = VAL[t]; if (t === 'n' || t === 'b') v += center(i); if (t === 'p') v += (isW(p) ? 6 - (i >> 3) : (i >> 3) - 1) * 6 + (center(i) > 6 ? 6 : 0);
+    if (t === 'k') v += ((i >> 3) === (isW(p) ? 7 : 0) && ((i & 7) <= 2 || (i & 7) >= 6)) ? 25 : 0;
+    s += sign * v;
+  });
+  return pos.turn === 'w' ? s : -s;
+}
+function search(pos, d, a, b) {
+  const ms = legal(pos);
+  if (!ms.length) return attacked(pos.b, kingSq(pos.b, pos.turn), pos.turn === 'w' ? 'b' : 'w') ? -100000 - d : 0;
+  if (d === 0) return evaluate(pos);
+  ms.forEach(m => m.o = (pos.b[m.t] !== '.' ? VAL[pos.b[m.t].toLowerCase()] * 10 - VAL[pos.b[m.f].toLowerCase()] : 0) + (m.promo ? 800 : 0)); ms.sort((x, y) => y.o - x.o);
+  for (const m of ms) { const v = -search(make(pos, m), d - 1, -b, -a); if (v > a) a = v; if (a >= b) break }
+  return a;
+}
+function bestMove(pos) {
+  const ms = legal(pos); let best = null, bv = -Infinity;
+  K.shuffle(ms);
+  for (const m of ms) { const v = -search(make(pos, m), depth, -Infinity, -bv); if (v > bv) { bv = v; best = m } }
+  return best;
+}
+function doMove(m) {
+  S.history.push(S.pos); S.pos = make(S.pos, m); S.last = m; S.sel = -1; S.moves = [];
+  K.sfx(m.cap && m.cap !== '.' ? 'hit' : 'click');
+  const ms = legal(S.pos), check = attacked(S.pos.b, kingSq(S.pos.b, S.pos.turn), S.pos.turn === 'w' ? 'b' : 'w');
+  if (!ms.length) { S.mode = 'over'; S.result = check ? (S.pos.turn === 'w' ? 'Checkmate — CPU wins' : 'Checkmate — you win!') : 'Stalemate — draw'; if (S.result.includes('you win')) { K.best(K.best() + 1); K.sfx('win') } else K.sfx(check ? 'lose' : 'tap'); return }
+  if (S.pos.b.filter(p => p !== '.').length === 2) { S.mode = 'over'; S.result = 'Only kings left — draw'; return }
+  S.msg = check ? (S.pos.turn === 'w' ? 'Check! Protect your king' : 'Check!') : S.pos.turn === 'w' ? 'Your move' : 'CPU is thinking…';
+  if (S.pos.turn === 'b') S.think = .35;
+}
+const sqAt = (x, y) => { const c = Math.floor((x - BX) / SQ), r = Math.floor((y - BY) / SQ); return c >= 0 && c < 8 && r >= 0 && r < 8 ? r * 8 + c : -1 };
+K.on('down', (x, y) => {
+  if (S.mode === 'over') { newGame(); return }
+  if (y > 540) { if (x < 120) newGame(); else if (x < 240) { if (S.history.length >= 2 && S.pos.turn === 'w') { S.history.pop(); S.pos = S.history.pop(); S.last = null; S.msg = 'Move taken back' } } else { depth = depth % 3 + 1; try { localStorage.setItem('chess-depth', depth) } catch (e) {} } return }
+  if (S.pos.turn !== 'w') return;
+  const sq = sqAt(x, y); if (sq < 0) return;
+  const mv = S.moves.find(m => m.t === sq); if (mv) return doMove(mv);
+  if (col(S.pos.b[sq]) === 'w') { S.sel = sq; S.moves = legal(S.pos).filter(m => m.f === sq); K.sfx('tap') } else { S.sel = -1; S.moves = [] }
+});
+function update(dt) { if (S.mode === 'play' && S.pos.turn === 'b') { S.think -= dt; if (S.think <= 0) { const m = bestMove(S.pos); if (m) doMove(m) } } }
+function draw() {
+  g.drawImage(frame, 0, 0); g.drawImage(frame, 0, 400);
+  K.bar('Chess', ['Easy', 'Normal', 'Hard'][depth - 1] + ' CPU', 'Wins ' + K.best(), { bg: 'rgba(0,0,0,.45)' });
+  K.rr(BX - 10, BY - 10, SQ * 8 + 20, SQ * 8 + 20, 8); g.fillStyle = '#2b1709'; g.fill();
+  const check = attacked(S.pos.b, kingSq(S.pos.b, S.pos.turn), S.pos.turn === 'w' ? 'b' : 'w');
+  for (let i = 0; i < 64; i++) {
+    const x = BX + (i & 7) * SQ, y = BY + (i >> 3) * SQ, light = ((i >> 3) + (i & 7)) % 2 === 0;
+    g.drawImage(light ? woodL : woodD, x, y);
+    if (S.last && (S.last.f === i || S.last.t === i)) { g.fillStyle = 'rgba(255,214,90,.38)'; g.fillRect(x, y, SQ, SQ) }
+    if (S.sel === i) { g.fillStyle = 'rgba(90,200,120,.45)'; g.fillRect(x, y, SQ, SQ) }
+    const p = S.pos.b[i];
+    if (check && p === (S.pos.turn === 'w' ? 'K' : 'k')) { const gr = g.createRadialGradient(x + SQ / 2, y + SQ / 2, 4, x + SQ / 2, y + SQ / 2, SQ * .7); gr.addColorStop(0, 'rgba(255,40,40,.8)'); gr.addColorStop(1, 'rgba(255,40,40,0)'); g.fillStyle = gr; g.fillRect(x, y, SQ, SQ) }
+    if (p !== '.') {
+      g.font = `${SQ * .82}px "Segoe UI Symbol","DejaVu Sans",serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillStyle = 'rgba(0,0,0,.35)'; g.fillText(GLYPH[p.toLowerCase()], x + SQ / 2 + 1.5, y + SQ / 2 + 3.5);
+      g.lineWidth = 2.2; g.strokeStyle = isW(p) ? '#3b2614' : '#d9c4a0'; g.strokeText(GLYPH[p.toLowerCase()], x + SQ / 2, y + SQ / 2 + 2);
+      g.fillStyle = isW(p) ? '#fdf6e6' : '#1d1d22'; g.fillText(GLYPH[p.toLowerCase()], x + SQ / 2, y + SQ / 2 + 2); g.textBaseline = 'alphabetic';
+    }
+    if (S.moves.some(m => m.t === i)) K.circle(x + SQ / 2, y + SQ / 2, p !== '.' ? SQ * .42 : 7, p !== '.' ? 'rgba(220,60,60,.35)' : 'rgba(40,40,40,.4)');
+  }
+  for (let k = 0; k < 8; k++) { K.text('abcdefgh'[k], BX + k * SQ + SQ / 2, BY + SQ * 8 + 9, 9, '#e8d2ac'); K.text(String(8 - k), BX - 5, BY + k * SQ + SQ / 2 + 3, 9, '#e8d2ac') }
+  K.rr(20, 72, W - 40, 32, 16); g.fillStyle = 'rgba(0,0,0,.4)'; g.fill(); K.text(S.msg, W / 2, 93, 14, check ? '#ff8787' : '#fff', 'center', 800);
+  const capW = 'PNBRQ'.split('').flatMap(t => Array(Math.max(0, { P: 8, N: 2, B: 2, R: 2, Q: 1 }[t] - S.pos.b.filter(x => x === t).length)).fill(t));
+  const capB = 'pnbrq'.split('').flatMap(t => Array(Math.max(0, { p: 8, n: 2, b: 2, r: 2, q: 1 }[t] - S.pos.b.filter(x => x === t).length)).fill(t));
+  K.text('You took: ' + capB.map(t => GLYPH[t]).join(''), 20, 514, 14, '#f1e3c4', 'left', 600, '"Segoe UI Symbol",serif');
+  K.text('CPU took: ' + capW.map(t => GLYPH[t.toLowerCase()]).join(''), 20, 534, 14, '#c9b89a', 'left', 600, '"Segoe UI Symbol",serif');
+  K.button({ x: 10, y: 556, w: 106, h: 42 }, 'New game', { col: '#2b8a3e', size: 13 });
+  K.button({ x: 126, y: 556, w: 106, h: 42 }, 'Take back', { col: '#495057', size: 13 });
+  K.button({ x: 242, y: 556, w: 108, h: 42 }, 'Level: ' + ['Easy', 'Normal', 'Hard'][depth - 1], { col: '#7048e8', size: 12 });
+  if (S.mode === 'over') K.panel(S.result.split(' — ')[0], [S.result.split(' — ')[1] || '', 'Wins vs CPU: ' + K.best(), 'Tap for a new game'], { accent: S.result.includes('you win') ? '#ffd166' : '#ff8787' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

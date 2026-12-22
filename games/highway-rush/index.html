@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Highway Rush</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Highway Rush — weave through four lanes of traffic at speed. Close passes earn bonus points; coins and nitro on the road. */
+const K = Kit({ id: 'highway-rush', title: 'Highway Rush', bg: '#2b2d31' });
+const { g, W, H } = K;
+const LANES = 4, RX = 40, RW = 280, LW = RW / LANES;
+const asphalt = K.noise(RW, 256, '#3a3c40', 22), verge = K.grass(40, 256, '#4c7a2c');
+let S;
+function newGame() { S = { x: RX + LW * 1.5, tx: RX + LW * 1.5, speed: 300, dist: 0, score: 0, cars: [], items: [], mode: 'title', spawn: 1, nitro: 0, road: 0 } }
+const laneX = l => RX + LW * l + LW / 2;
+function shift(d) { if (S.mode === 'title') { S.mode = 'play'; return } if (S.mode === 'over') return newGame(); const l = K.clamp(Math.round((S.tx - RX - LW / 2) / LW) + d, 0, LANES - 1); S.tx = laneX(l); K.sfx('click') }
+K.on('down', x => shift(x < W / 2 ? -1 : 1));
+K.on('key', k => { if (k === 'ArrowLeft' || k === 'a') shift(-1); if (k === 'ArrowRight' || k === 'd') shift(1) });
+function update(dt) {
+  if (S.mode !== 'play') return;
+  S.nitro = Math.max(0, S.nitro - dt); const sp = S.speed * (S.nitro ? 1.6 : 1);
+  S.speed = Math.min(720, S.speed + 6 * dt); S.dist += sp * dt; S.road = (S.road + sp * dt) % 256; S.score += sp * dt / 40;
+  S.x = K.lerp(S.x, S.tx, Math.min(1, dt * 12));
+  S.spawn -= dt;
+  if (S.spawn <= 0) { const lane = K.ri(0, LANES - 1); if (!S.cars.some(c => c.lane === lane && c.y < 60)) S.cars.push({ lane, y: -90, v: K.rand(.35, .6) * 300, col: K.pick(['#e03131', '#1c7ed6', '#fab005', '#f8f9fa', '#7048e8', '#0ca678']), truck: Math.random() < .15, passed: false }); if (Math.random() < .25) S.items.push({ lane: K.ri(0, 3), y: -40, kind: Math.random() < .2 ? 'nitro' : 'coin' }); S.spawn = K.rand(.35, .8) * 400 / S.speed }
+  for (const c of S.cars) { c.y += (sp - c.v) * dt; const len = c.truck ? 90 : 56;
+    if (Math.abs(laneX(c.lane) - S.x) < 26 && c.y + len > 500 && c.y < 560) { if (S.nitro) { c.smashed = true; K.burst(laneX(c.lane), c.y + 30, c.col, 20); K.sfx('hit'); S.score += 50 } else { S.mode = 'over'; K.best(Math.floor(S.score)); K.sfx('boom'); K.shake = .5; return } }
+    if (!c.passed && c.y > 560) { c.passed = true; if (Math.abs(laneX(c.lane) - S.x) < LW * 1.1) { S.score += 25; K.float('Close call +25', S.x, 480, '#ffd43b', 16); K.sfx('coin') } } }
+  for (const it of S.items) { it.y += sp * dt; if (!it.got && Math.abs(laneX(it.lane) - S.x) < 26 && Math.abs(it.y - 530) < 30) { it.got = true; if (it.kind === 'nitro') { S.nitro = 3; K.sfx('win') } else { S.score += 20; K.sfx('coin') } } }
+  S.cars = S.cars.filter(c => c.y < H + 120 && !c.smashed); S.items = S.items.filter(i => i.y < H + 40 && !i.got);
+}
+function car(x, y, col, truck, me) {
+  const w = 40, h = truck ? 90 : 60;
+  g.fillStyle = 'rgba(0,0,0,.35)'; K.rr(x - w / 2 + 4, y + 6, w, h, 10); g.fill();
+  K.rr(x - w / 2, y, w, h, 10); g.fillStyle = col; g.fill();
+  const gr = g.createLinearGradient(x - w / 2, 0, x + w / 2, 0); gr.addColorStop(0, 'rgba(0,0,0,.25)'); gr.addColorStop(.5, 'rgba(255,255,255,.2)'); gr.addColorStop(1, 'rgba(0,0,0,.25)'); g.fillStyle = gr; K.rr(x - w / 2, y, w, h, 10); g.fill();
+  g.fillStyle = 'rgba(20,30,50,.85)'; K.rr(x - w / 2 + 6, y + (me ? 14 : h - 26), w - 12, 12, 3); g.fill(); K.rr(x - w / 2 + 6, y + (me ? h - 20 : 10), w - 12, 9, 3); g.fill();
+  g.fillStyle = me ? '#ff6b6b' : '#fff3bf'; g.fillRect(x - w / 2 + 4, y + (me ? h - 4 : h - 3), 8, 3); g.fillRect(x + w / 2 - 12, y + (me ? h - 4 : h - 3), 8, 3);
+  if (truck) { g.fillStyle = '#ced4da'; g.fillRect(x - w / 2 + 3, y + 4, w - 6, 50) }
+}
+function draw() {
+  g.drawImage(verge, 0, -S.road % 256 - 256 + 256, 40, 256); for (let y = -256 + S.road % 256; y < H; y += 256) { g.drawImage(verge, 0, y); g.drawImage(verge, RX + RW, y); g.drawImage(asphalt, RX, y) }
+  g.fillStyle = '#fff'; g.fillRect(RX + 4, 0, 4, H); g.fillRect(RX + RW - 8, 0, 4, H);
+  for (let l = 1; l < LANES; l++) for (let y = -60 + S.road % 60; y < H; y += 60) g.fillRect(RX + l * LW - 2, y, 4, 30);
+  for (let y = (S.road * 1.05) % 120 - 120; y < H; y += 120) { K.circle(18, y, 12, '#2b8a3e'); K.circle(W - 18, y + 60, 12, '#2b8a3e') }
+  for (const it of S.items) { const x = laneX(it.lane); if (it.kind === 'coin') { K.circle(x, it.y, 10, '#fcc419'); K.circle(x - 3, it.y - 3, 3, '#fff3bf') } else { K.rr(x - 12, it.y - 12, 24, 24, 6); g.fillStyle = '#4dabf7'; g.fill(); K.text('N', x, it.y + 6, 15, '#fff', 'center', 900) } }
+  for (const c of S.cars) car(laneX(c.lane), c.y, c.col, c.truck, false);
+  if (S.nitro) { g.fillStyle = `rgba(77,171,247,${.5 + Math.random() * .4})`; g.beginPath(); g.moveTo(S.x - 12, 560); g.lineTo(S.x, 600 + Math.random() * 20); g.lineTo(S.x + 12, 560); g.fill() }
+  car(S.x, 500, '#e8590c', false, true);
+  K.rr(10, 10, 160, 54, 12); g.fillStyle = 'rgba(0,0,0,.55)'; g.fill(); K.text(String(Math.floor(S.score)), 22, 40, 24, '#fff', 'left', 900); K.text(`${Math.round(S.speed * (S.nitro ? 1.6 : 1) / 3)} km/h · Best ${K.best()}`, 22, 56, 11, '#ffd43b', 'left', 700);
+  if (S.nitro) K.text('NITRO!', W - 20, 40, 20, '#4dabf7', 'right', 900);
+  if (S.mode === 'title') K.panel('HIGHWAY RUSH', ['Tap left or right to change lanes', 'Pass close for bonus points', 'N = nitro: smash through traffic', 'Tap to drive']);
+  if (S.mode === 'over') K.panel('CRASH!', [`Score ${Math.floor(S.score)} · ${Math.floor(S.dist / 100)} m`, 'Best ' + K.best(), 'Tap to drive again'], { accent: '#ff8787' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

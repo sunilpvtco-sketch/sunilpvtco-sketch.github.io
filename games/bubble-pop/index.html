@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bubble Pop</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Bubble Pop — aim and shoot bubbles; match 3 or more of a colour to pop them. Unattached bubbles fall. Clear the board before it reaches the bottom. */
+const K = Kit({ id: 'bubble-pop', title: 'Bubble Pop', bg: '#1b1f3b' });
+const { g, W, H } = K;
+const R = 17, COLS = 10, D = R * 2, BX = (W - COLS * D) / 2 + R, BY = 90, LOSE = 500;
+const COLR = ['#ff6b6b', '#ffd43b', '#51cf66', '#4dabf7', '#cc5de8', '#ff922b'];
+let S;
+const pos = (r, c) => [BX + c * D + (r % 2 ? R : 0), BY + r * R * 1.73];
+function newGame() { S = { fall: [], grid: {}, cur: null, next: null, shot: null, score: 0, mode: 'title', shots: 0, ang: -Math.PI / 2, nc: 4 }; for (let r = 0; r < 7; r++) for (let c = 0; c < COLS - (r % 2); c++) S.grid[r + ',' + c] = K.ri(0, S.nc - 1); S.cur = pick(); S.next = pick() }
+function colorsLeft() { return [...new Set(Object.values(S.grid))] }
+function pick() { const L = colorsLeft(); return L.length ? K.pick(L) : K.ri(0, S.nc - 1) }
+function nbrs(r, c) { const odd = r % 2, d = odd ? [[0, -1], [0, 1], [-1, 0], [-1, 1], [1, 0], [1, 1]] : [[0, -1], [0, 1], [-1, -1], [-1, 0], [1, -1], [1, 0]]; return d.map(([a, b]) => [r + a, c + b]) }
+function snap(x, y) { let best = null, bd = 1e9; for (let r = 0; r < 20; r++) for (let c = 0; c < COLS - (r % 2); c++) { if (S.grid[r + ',' + c] != null) continue; const [px, py] = pos(r, c), d = K.dist(x, y, px, py); if (d < bd) { bd = d; best = [r, c] } } return best }
+function land(r, c, col) {
+  S.grid[r + ',' + c] = col; const same = [[r, c]], seen = new Set([r + ',' + c]);
+  for (let i = 0; i < same.length; i++) for (const [a, b] of nbrs(...same[i])) { const k = a + ',' + b; if (!seen.has(k) && S.grid[k] === col) { seen.add(k); same.push([a, b]) } }
+  if (same.length >= 3) {
+    same.forEach(([a, b]) => { const [x, y] = pos(a, b); K.burst(x, y, COLR[col], 6, 150); delete S.grid[a + ',' + b] }); S.score += same.length * 10; K.sfx('pop');
+    const keep = new Set(), q = Object.keys(S.grid).filter(k => k.startsWith('0,')); q.forEach(k => keep.add(k));
+    for (let i = 0; i < q.length; i++) { const [a, b] = q[i].split(',').map(Number); for (const [x, y] of nbrs(a, b)) { const k = x + ',' + y; if (S.grid[k] != null && !keep.has(k)) { keep.add(k); q.push(k) } } }
+    let fell = 0; for (const k of Object.keys(S.grid)) if (!keep.has(k)) { const [a, b] = k.split(',').map(Number), [x, y] = pos(a, b); S.fall.push({ x, y, vx: K.rand(-60, 60), vy: -80, col: S.grid[k] }); delete S.grid[k]; fell++ }
+    if (fell) { S.score += fell * 20; K.float(`${fell} dropped! +${fell * 20}`, W / 2, 400, '#ffd43b') }
+  } else { S.shots++; K.sfx('tap') }
+  if (S.shots >= 6) { S.shots = 0; addRow() }
+  if (!Object.keys(S.grid).length) { S.mode = 'won'; S.score += 500; K.best(S.score); K.sfx('win'); return }
+  if (Object.keys(S.grid).some(k => pos(...k.split(',').map(Number))[1] > LOSE)) { S.mode = 'over'; K.best(S.score); K.sfx('lose') }
+}
+function addRow() { const g2 = {}; for (const [k, v] of Object.entries(S.grid)) { const [r, c] = k.split(',').map(Number); g2[(r + 2) + ',' + c] = v } S.grid = g2; for (let r = 0; r < 2; r++) for (let c = 0; c < COLS - (r % 2); c++) S.grid[r + ',' + c] = pick(); K.float('New rows!', W / 2, 300, '#ff8787') }
+K.on('move', (x, y) => { S.ang = K.clamp(Math.atan2(y - 580, x - W / 2), -Math.PI + .2, -.2) });
+K.on('down', (x, y) => { if (S.mode === 'title') { S.mode = 'play'; return } if (S.mode !== 'play') return newGame(); S.ang = K.clamp(Math.atan2(y - 580, x - W / 2), -Math.PI + .2, -.2) });
+K.on('up', () => { if (S.mode !== 'play' || S.shot) return; S.shot = { x: W / 2, y: 580, vx: Math.cos(S.ang) * 700, vy: Math.sin(S.ang) * 700, col: S.cur }; S.cur = S.next; S.next = pick() });
+function update(dt) {
+  for (const p of S.fall) { p.vy += 900 * dt; p.x += p.vx * dt; p.y += p.vy * dt } S.fall = S.fall.filter(p => p.y < H + 40);
+  const s = S.shot; if (!s) return;
+  for (let k = 0; k < 4; k++) {
+    s.x += s.vx * dt / 4; s.y += s.vy * dt / 4;
+    if (s.x < BX - R + R || s.x > BX + (COLS - 1) * D + R - R) { s.vx *= -1; s.x = K.clamp(s.x, BX, BX + (COLS - 1) * D) }
+    const hit = s.y < BY || Object.keys(S.grid).some(k2 => { const [a, b] = k2.split(',').map(Number), [px, py] = pos(a, b); return K.dist(s.x, s.y, px, py) < D - 4 });
+    if (hit) { const sp = snap(s.x, s.y); S.shot = null; if (sp) land(sp[0], sp[1], s.col); return }
+  }
+}
+function bubble(x, y, col, r = R) { const gr = g.createRadialGradient(x - r * .35, y - r * .35, 2, x, y, r); gr.addColorStop(0, '#fff'); gr.addColorStop(.25, COLR[col]); gr.addColorStop(1, K.shade(COLR[col], -30)); K.circle(x, y, r - 1, gr); K.circle(x - r * .35, y - r * .4, r * .2, 'rgba(255,255,255,.7)') }
+function draw() {
+  g.fillStyle = K.vgrad(0, H, ['#3b2f7a', '#141634']); g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 30; i++) K.circle((i * 97) % W, (i * 53 + K.t * 10) % H, 2, 'rgba(255,255,255,.08)');
+  g.strokeStyle = 'rgba(255,107,107,.5)'; g.setLineDash([8, 8]); g.beginPath(); g.moveTo(0, LOSE + R); g.lineTo(W, LOSE + R); g.stroke(); g.setLineDash([]);
+  for (const [k, col] of Object.entries(S.grid)) bubble(...pos(...k.split(',').map(Number)), col);
+  for (const p of S.fall) bubble(p.x, p.y, p.col);
+  if (S.mode === 'play' && !S.shot) { g.strokeStyle = 'rgba(255,255,255,.35)'; g.setLineDash([4, 8]); g.lineWidth = 2; let x = W / 2, y = 580, vx = Math.cos(S.ang), vy = Math.sin(S.ang); g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 60; k++) { x += vx * 8; y += vy * 8; if (x < BX || x > BX + (COLS - 1) * D) vx *= -1; g.lineTo(x, y); if (y < BY) break } g.stroke(); g.setLineDash([]) }
+  if (S.shot) bubble(S.shot.x, S.shot.y, S.shot.col);
+  g.fillStyle = '#495057'; K.rr(W / 2 - 40, 590, 80, 40, 12); g.fill(); bubble(W / 2, 580, S.cur); bubble(W / 2 + 70, 606, S.next, 12); K.text('next', W / 2 + 70, 630, 10, '#ced4da', 'center', 700);
+  K.text(String(S.score), 16, 40, 26, '#fff', 'left', 900); K.text('Best ' + K.best(), 16, 60, 11, '#ced4da', 'left', 700); K.text(`New rows in ${6 - S.shots}`, W - 14, 40, 12, '#ffa8a8', 'right', 800);
+  if (S.mode === 'title') K.panel('BUBBLE POP', ['Aim and release to shoot', 'Match 3 of a colour to pop', 'Bounce shots off the walls', 'Tap to start']);
+  if (S.mode === 'won') K.panel('BOARD CLEARED!', [`Score ${S.score}`, 'Tap to play again']);
+  if (S.mode === 'over') K.panel('TOO LOW!', [`Score ${S.score}`, 'Best ' + K.best(), 'Tap to play again'], { accent: '#ff8787' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

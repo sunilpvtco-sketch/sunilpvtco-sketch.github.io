@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tower Grove</title>
+<style>
+html,body{margin:0;height:100%;background:#16301c;overflow:hidden;touch-action:none;user-select:none}
+canvas{display:block;margin:auto;width:min(100vw,56.25vh);height:min(100vh,177.78vw)}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Tower Grove game"></canvas>
+<script src="../_kit/compat.js"></script>
+<script>
+{
+/** Tuning knobs — towers, waves and economy. */
+const TOWERS = {
+  arrow:  { name: 'Arrow',  cost: 40, range: 92, rate: .45, dmg: 7,  col: '#ffd23f', splash: 0,  slow: 0 },
+  cannon: { name: 'Cannon', cost: 70, range: 78, rate: 1.3, dmg: 20, col: '#ff7b3a', splash: 38, slow: 0 },
+  frost:  { name: 'Frost',  cost: 55, range: 82, rate: .8,  dmg: 3,  col: '#7fdcff', splash: 0,  slow: .5 }
+};
+const CFG = { gold: 120, lives: 20, hpBase: 22, hpGrowth: 1.22, speedBase: 38, speedGrowth: 1.5, countBase: 7, countGrowth: 2, spawnGap: .75, upgradeMul: 1.6, maxLevel: 3 };
+const W = 360, H = 640, CS = 40, COLS = 9, ROWS = 13, TOP = 64;
+const PATH = [[-1, 1], [6, 1], [6, 4], [2, 4], [2, 7], [7, 7], [7, 10], [1, 10], [1, 13]];
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const dpr = Math.min(2, devicePixelRatio || 1); cv.width = W * dpr; cv.height = H * dpr; g.scale(dpr, dpr);
+let best = 0; try { best = +localStorage.getItem('towerGroveBest') || 0 } catch (e) {}
+
+const road = new Set();
+for (let i = 0; i < PATH.length - 1; i++) {
+  let [c, r] = PATH[i]; const [c2, r2] = PATH[i + 1];
+  while (c !== c2 || r !== r2) { road.add(c + ',' + r); c += Math.sign(c2 - c); r += Math.sign(r2 - r) }
+  road.add(c2 + ',' + r2);
+}
+const WAY = PATH.map(([c, r]) => ({ x: c * CS + CS / 2, y: TOP + r * CS + CS / 2 }));
+const trees = []; for (let i = 0; i < 26; i++) { const c = (i * 7) % COLS, r = (i * 5 + 3) % ROWS; if (!road.has(c + ',' + r)) trees.push({ c, r, s: .6 + (i % 3) * .15 }) }
+
+const S = { mode: 'title', t: 0 };
+function start() {
+  Object.assign(S, { mode: 'play', gold: CFG.gold, lives: CFG.lives, wave: 0, kills: 0, towers: [], foes: [], shots: [], fx: [], queue: 0, spawnT: 0, pick: 'arrow', sel: null, msg: 'Build towers, then tap Next wave', msgT: 4, fast: false });
+}
+function nextWave() {
+  if (S.queue > 0 || S.foes.length) return;
+  S.wave++; S.queue = CFG.countBase + S.wave * CFG.countGrowth; S.spawnT = 0;
+  S.msg = 'Wave ' + S.wave + (S.wave % 5 === 0 ? ' — big beetle!' : ''); S.msgT = 2;
+}
+function spawnFoe() {
+  const boss = S.wave % 5 === 0 && S.queue === 1;
+  const hp = CFG.hpBase * CFG.hpGrowth ** (S.wave - 1) * (boss ? 8 : 1);
+  S.foes.push({ x: WAY[0].x, y: WAY[0].y, wp: 1, hp, max: hp, sp: (CFG.speedBase + S.wave * CFG.speedGrowth) * (boss ? .6 : 1), slowT: 0, boss, r: boss ? 15 : 10, gold: boss ? 60 : 4 + Math.floor(S.wave / 2) });
+}
+const tStat = (t, k) => k === 'dmg' ? TOWERS[t.type].dmg * CFG.upgradeMul ** (t.lvl - 1) : k === 'range' ? TOWERS[t.type].range + (t.lvl - 1) * 12 : TOWERS[t.type][k];
+const upCost = t => Math.round(TOWERS[t.type].cost * .9 * t.lvl);
+
+function update(dt) {
+  S.t += dt;
+  if (S.mode !== 'play') return;
+  const steps = S.fast ? 2 : 1;
+  for (let s = 0; s < steps; s++) step(dt);
+}
+function step(dt) {
+  S.msgT = Math.max(0, S.msgT - dt);
+  if (S.queue > 0) { S.spawnT -= dt; if (S.spawnT <= 0) { spawnFoe(); S.queue--; S.spawnT = CFG.spawnGap } }
+  for (const f of S.foes) {
+    f.slowT = Math.max(0, f.slowT - dt);
+    let move = f.sp * (f.slowT > 0 ? 1 - .5 : 1) * dt;
+    while (move > 0 && f.wp < WAY.length) {
+      const w = WAY[f.wp], dx = w.x - f.x, dy = w.y - f.y, d = Math.hypot(dx, dy);
+      if (d <= move) { f.x = w.x; f.y = w.y; f.wp++; move -= d } else { f.x += dx / d * move; f.y += dy / d * move; move = 0 }
+    }
+    if (f.wp >= WAY.length) { f.dead = true; S.lives -= f.boss ? 5 : 1 }
+  }
+  for (const t of S.towers) {
+    t.cool -= dt;
+    if (t.cool > 0) continue;
+    const R = tStat(t, 'range');
+    let target = null, far = -1;
+    for (const f of S.foes) if (!f.dead && Math.hypot(f.x - t.x, f.y - t.y) <= R) { const prog = f.wp * 1000 - Math.hypot(WAY[Math.min(f.wp, WAY.length - 1)].x - f.x, WAY[Math.min(f.wp, WAY.length - 1)].y - f.y); if (prog > far) { far = prog; target = f } }
+    if (!target) continue;
+    t.cool = tStat(t, 'rate'); t.ang = Math.atan2(target.y - t.y, target.x - t.x);
+    S.shots.push({ x: t.x, y: t.y, tg: target, type: t.type, dmg: tStat(t, 'dmg'), sp: t.type === 'cannon' ? 260 : 420 });
+  }
+  for (const b of S.shots) {
+    const dx = b.tg.x - b.x, dy = b.tg.y - b.y, d = Math.hypot(dx, dy), mv = b.sp * dt;
+    if (d > mv) { b.x += dx / d * mv; b.y += dy / d * mv; continue }
+    b.dead = true;
+    const T = TOWERS[b.type];
+    const hitF = f => { f.hp -= b.dmg; if (T.slow) f.slowT = 1.5 };
+    if (T.splash) { for (const f of S.foes) if (Math.hypot(f.x - b.tg.x, f.y - b.tg.y) < T.splash) hitF(f); S.fx.push({ x: b.tg.x, y: b.tg.y, r: 4, max: T.splash, a: 1, col: T.col }) }
+    else if (!b.tg.dead) hitF(b.tg);
+  }
+  S.shots = S.shots.filter(b => !b.dead);
+  for (const f of S.foes) if (!f.dead && f.hp <= 0) { f.dead = true; S.gold += f.gold; S.kills++; S.fx.push({ x: f.x, y: f.y, r: 3, max: 18, a: 1, col: '#c6ff8a' }) }
+  S.foes = S.foes.filter(f => !f.dead);
+  for (const e of S.fx) { e.r += (e.max - e.r) * dt * 8; e.a -= dt * 2.5 }
+  S.fx = S.fx.filter(e => e.a > 0);
+  for (const sh of S.shots) if (sh.tg.dead && !TOWERS[sh.type].splash) sh.dead = true;
+  if (S.lives <= 0) { S.lives = 0; S.mode = 'over'; best = Math.max(best, S.wave); try { localStorage.setItem('towerGroveBest', best) } catch (e) {} }
+}
+
+/* ---------- input ---------- */
+const BTN = [
+  { id: 'arrow', x: 6, w: 80 }, { id: 'cannon', x: 92, w: 80 }, { id: 'frost', x: 178, w: 80 }, { id: 'go', x: 264, w: 90 }
+];
+cv.addEventListener('pointerdown', e => {
+  if (S.mode !== 'play') { start(); return }
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+  if (y > 588) {
+    const b = BTN.find(b => x >= b.x && x <= b.x + b.w); if (!b) return;
+    if (b.id === 'go') { if (S.queue || S.foes.length) S.fast = !S.fast; else nextWave() } else { S.pick = b.id; S.sel = null }
+    return;
+  }
+  if (y < 40 && x > W - 64) { S.fast = !S.fast; return }
+  const c = Math.floor(x / CS), rr = Math.floor((y - TOP) / CS);
+  if (c < 0 || c >= COLS || rr < 0 || rr >= ROWS) return;
+  const tw = S.towers.find(t => t.c === c && t.r === rr);
+  if (tw) {
+    if (S.sel === tw) {
+      if (tw.lvl >= CFG.maxLevel) { S.msg = 'Max level'; S.msgT = 1 }
+      else if (S.gold >= upCost(tw)) { S.gold -= upCost(tw); tw.lvl++; S.msg = TOWERS[tw.type].name + ' level ' + tw.lvl; S.msgT = 1.2 }
+      else { S.msg = 'Need ' + upCost(tw) + ' gold to upgrade'; S.msgT = 1.2 }
+    } else S.sel = tw;
+    return;
+  }
+  S.sel = null;
+  if (road.has(c + ',' + rr)) { S.msg = 'Can’t build on the path'; S.msgT = 1; return }
+  const T = TOWERS[S.pick];
+  if (S.gold < T.cost) { S.msg = 'Need ' + T.cost + ' gold'; S.msgT = 1; return }
+  S.gold -= T.cost; S.towers.push({ c, r: rr, x: c * CS + CS / 2, y: TOP + rr * CS + CS / 2, type: S.pick, lvl: 1, cool: 0, ang: -Math.PI / 2 });
+});
+addEventListener('keydown', e => {
+  if (e.key === ' ' || e.key === 'Enter') { if (S.mode !== 'play') start(); else nextWave() }
+  if (S.mode === 'play' && TOWERS[{ 1: 'arrow', 2: 'cannon', 3: 'frost' }[e.key]]) S.pick = { 1: 'arrow', 2: 'cannon', 3: 'frost' }[e.key];
+});
+
+/* ---------- drawing ---------- */
+/* Surface grain texture, tiled over flat colour fields. */
+const grain = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'); const d = x.createImageData(128, 128); for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() < .5 ? 0 : 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = Math.random() * 34 } x.putImageData(d, 0, 0); for (let i = 0; i < 60; i++) { x.fillStyle = `rgba(0,0,0,${Math.random() * .06})`; x.beginPath(); x.ellipse(Math.random() * 128, Math.random() * 128, 4 + Math.random() * 12, 2 + Math.random() * 6, Math.random() * 3, 0, 7); x.fill() } return x.createPattern(c, 'repeat') })();
+
+function tree(x, y, s) {
+  g.fillStyle = 'rgba(0,0,0,.18)'; g.beginPath(); g.ellipse(x + 3, y + 12 * s, 14 * s, 5 * s, 0, 0, 7); g.fill();
+  g.fillStyle = '#6b4226'; g.fillRect(x - 2, y + 2, 4, 10 * s);
+  g.fillStyle = '#2d8a4e'; g.beginPath(); g.arc(x, y - 2, 13 * s, 0, 7); g.fill();
+  g.fillStyle = '#3fae65'; g.beginPath(); g.arc(x - 4 * s, y - 6 * s, 7 * s, 0, 7); g.fill();
+}
+function towerArt(t, x, y, scale = 1) {
+  const T = TOWERS[t.type];
+  g.save(); g.translate(x, y); g.scale(scale, scale);
+  g.fillStyle = '#8d8d99'; g.beginPath(); g.roundRect(-15, -15, 30, 30, 8); g.fill();
+  g.fillStyle = '#b5b5c2'; g.beginPath(); g.roundRect(-12, -12, 24, 24, 6); g.fill();
+  g.rotate((t.ang || -Math.PI / 2) + Math.PI / 2);
+  g.fillStyle = T.col;
+  if (t.type === 'arrow') { g.beginPath(); g.moveTo(0, -16); g.lineTo(7, 4); g.lineTo(-7, 4); g.fill() }
+  else if (t.type === 'cannon') { g.fillRect(-5, -18, 10, 16); g.beginPath(); g.arc(0, 0, 9, 0, 7); g.fill() }
+  else { for (let i = 0; i < 3; i++) { g.rotate(Math.PI / 3); g.fillRect(-2, -12, 4, 24) } g.beginPath(); g.arc(0, 0, 5, 0, 7); g.fill() }
+  g.restore();
+  if (t.lvl > 1) { g.fillStyle = '#fff'; for (let i = 0; i < t.lvl - 1; i++) { g.beginPath(); g.arc(x - 6 + i * 12, y + 18, 3, 0, 7); g.fill() } }
+}
+function bug(f) {
+  g.save(); g.translate(f.x, f.y);
+  const wob = Math.sin(S.t * 14 + f.x) * 2;
+  g.fillStyle = f.slowT > 0 ? '#7fdcff' : f.boss ? '#a03ec8' : '#d6455d';
+  g.beginPath(); g.ellipse(0, 0, f.r, f.r * .8, 0, 0, 7); g.fill();
+  g.strokeStyle = '#2a1a12'; g.lineWidth = 2;
+  for (const s of [-1, 1]) for (const k of [-.5, 0, .5]) { g.beginPath(); g.moveTo(s * f.r * .6, k * f.r); g.lineTo(s * (f.r + 5), k * f.r + wob * s); g.stroke() }
+  g.fillStyle = '#2a1a12'; g.beginPath(); g.arc(0, -f.r * .7, f.r * .45, 0, 7); g.fill();
+  g.restore();
+  g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(f.x - 12, f.y - f.r - 9, 24, 4); g.fillStyle = '#9dff6a'; g.fillRect(f.x - 12, f.y - f.r - 9, 24 * Math.max(0, f.hp / f.max), 4);
+}
+function panel(title, lines) {
+  g.fillStyle = 'rgba(14,30,18,.9)'; g.beginPath(); g.roundRect(30, 220, 300, 260, 24); g.fill();
+  g.textAlign = 'center'; g.fillStyle = '#c6ff8a'; g.font = '900 32px system-ui,sans-serif'; g.fillText(title, W / 2, 276);
+  g.fillStyle = '#fff'; g.font = '16px system-ui,sans-serif'; lines.forEach((l, i) => g.fillText(l, W / 2, 316 + i * 28));
+}
+function draw() {
+  g.fillStyle = '#3f8f3a'; g.fillRect(0, 0, W, H);
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const x = c * CS, y = TOP + r * CS;
+    if (road.has(c + ',' + r)) { g.fillStyle = '#d9b27a'; g.fillRect(x, y, CS, CS); g.fillStyle = '#c99d63'; g.fillRect(x + 8, y + 14, 4, 4); g.fillRect(x + 26, y + 28, 3, 3) }
+    else if ((r + c) % 2) { g.fillStyle = '#459a40'; g.fillRect(x, y, CS, CS) }
+  }
+  g.fillStyle = grain; g.fillRect(0, TOP, W, ROWS * CS);
+  for (const t of trees) if (!(S.towers || []).some(w => w.c === t.c && w.r === t.r)) tree(t.c * CS + CS / 2, TOP + t.r * CS + CS / 2, t.s);
+  g.fillStyle = '#5b3a1e'; g.beginPath(); g.roundRect(WAY[WAY.length - 1].x - 22, H - 92, 44, 30, 6); g.fill();
+  g.fillStyle = '#c6ff8a'; g.font = '800 10px system-ui,sans-serif'; g.textAlign = 'center'; g.fillText('HOME', WAY[WAY.length - 1].x, H - 73);
+  if (S.mode === 'play' || S.mode === 'over') {
+    if (S.sel) { g.fillStyle = 'rgba(255,255,255,.12)'; g.strokeStyle = 'rgba(255,255,255,.6)'; g.beginPath(); g.arc(S.sel.x, S.sel.y, tStat(S.sel, 'range'), 0, 7); g.fill(); g.stroke() }
+    for (const t of S.towers) towerArt(t, t.x, t.y);
+    for (const f of S.foes) bug(f);
+    for (const b of S.shots) { g.fillStyle = TOWERS[b.type].col; g.beginPath(); g.arc(b.x, b.y, b.type === 'cannon' ? 5 : 3, 0, 7); g.fill() }
+    for (const e of S.fx) { g.globalAlpha = Math.max(0, e.a); g.strokeStyle = e.col; g.lineWidth = 3; g.beginPath(); g.arc(e.x, e.y, e.r, 0, 7); g.stroke() }
+    g.globalAlpha = 1;
+    // HUD
+    g.fillStyle = 'rgba(12,26,16,.88)'; g.fillRect(0, 0, W, TOP);
+    g.textAlign = 'left'; g.font = '800 18px system-ui,sans-serif';
+    g.fillStyle = '#ffd23f'; g.fillText('● ' + S.gold, 12, 28);
+    g.fillStyle = '#ff7b8a'; g.fillText('♥ ' + S.lives, 104, 28);
+    g.fillStyle = '#fff'; g.fillText('Wave ' + S.wave, 180, 28);
+    g.font = '600 12px system-ui,sans-serif'; g.fillStyle = '#b9e6b0';
+    g.fillText(S.sel ? `${TOWERS[S.sel.type].name} L${S.sel.lvl} · tap again to upgrade${S.sel.lvl < CFG.maxLevel ? ' (' + upCost(S.sel) + ')' : ''}` : 'Pick a tower below, tap grass to build', 12, 50);
+    g.textAlign = 'right'; g.fillStyle = S.fast ? '#ffd23f' : '#fff'; g.font = '800 16px system-ui,sans-serif'; g.fillText(S.fast ? '▶▶ 2x' : '▶ 1x', W - 12, 28);
+    // toolbar
+    g.fillStyle = 'rgba(12,26,16,.92)'; g.fillRect(0, 586, W, 54);
+    for (const b of BTN) {
+      const on = b.id === S.pick; g.fillStyle = on ? '#2f6b34' : '#1d3d22'; g.beginPath(); g.roundRect(b.x, 592, b.w, 42, 10); g.fill();
+      if (on) { g.strokeStyle = '#c6ff8a'; g.lineWidth = 2; g.stroke() }
+      g.textAlign = 'center'; g.fillStyle = '#fff';
+      if (b.id === 'go') { g.font = '800 13px system-ui,sans-serif'; g.fillText(S.queue || S.foes.length ? (S.fast ? 'Normal' : 'Fast ▶▶') : 'Next wave ▶', b.x + b.w / 2, 618) }
+      else { towerArt({ type: b.id, lvl: 1, ang: -Math.PI / 2 }, b.x + 20, 613, .7); g.textAlign = 'left'; g.font = '700 12px system-ui,sans-serif'; g.fillText(TOWERS[b.id].name, b.x + 36, 609); g.fillStyle = '#ffd23f'; g.fillText('● ' + TOWERS[b.id].cost, b.x + 36, 625) }
+    }
+    if (S.msgT > 0 && S.mode === 'play') { g.globalAlpha = Math.min(1, S.msgT * 2); g.fillStyle = 'rgba(0,0,0,.6)'; g.beginPath(); g.roundRect(30, 300, 300, 44, 22); g.fill(); g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = '700 16px system-ui,sans-serif'; g.fillText(S.msg, W / 2, 328); g.globalAlpha = 1 }
+  }
+  if (S.mode === 'title') panel('TOWER GROVE', ['Bugs are marching on the grove!', 'Build Arrow, Cannon & Frost towers', 'Tap a tower twice to upgrade it', 'Survive as many waves as you can', 'Tap to start']);
+  if (S.mode === 'over') panel('THE GROVE FELL', ['You held out ' + S.wave + ' waves', S.kills + ' bugs stopped', 'Best ' + best + ' waves', 'Tap to try again']);
+}
+window.__state = S; // read-only hook for automated play tests
+let last = performance.now();
+function loop(now) { const dt = Math.min(.05, (now - last) / 1000); last = now; update(dt); draw(); requestAnimationFrame(loop) }
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

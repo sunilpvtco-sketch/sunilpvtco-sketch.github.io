@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ludo</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Ludo — you (red) vs 3 CPU players. Roll a 6 to leave the yard; capture to send tokens home; get all 4 home to win. */
+const K = Kit({ id: 'ludo', title: 'Ludo', bg: '#1b2a4a' });
+const { g, W, H } = K;
+const CS = 22, BX = 15, BY = 112, FINISH = 56;
+const COL = ['#e03131', '#2f9e44', '#f59f00', '#1971c2'], NAMES = ['You', 'Green', 'Yellow', 'Blue'], START = [0, 13, 26, 39], SAFE = [0, 8, 13, 21, 26, 34, 39, 47];
+/* 52-square main track on a 15×15 grid, clockwise from red's start. */
+const TRACK = [];
+const seg = (pts) => pts.forEach(p => TRACK.push(p));
+seg([1, 2, 3, 4, 5].map(c => [c, 6])); seg([5, 4, 3, 2, 1, 0].map(r => [6, r])); seg([[7, 0]]); seg([0, 1, 2, 3, 4, 5].map(r => [8, r]));
+seg([9, 10, 11, 12, 13, 14].map(c => [c, 6])); seg([[14, 7]]); seg([14, 13, 12, 11, 10, 9].map(c => [c, 8])); seg([9, 10, 11, 12, 13, 14].map(r => [8, r]));
+seg([[7, 14]]); seg([14, 13, 12, 11, 10, 9].map(r => [6, r])); seg([5, 4, 3, 2, 1, 0].map(c => [c, 8])); seg([[0, 7]]); seg([[0, 6]]);
+const HOME = [[1, 2, 3, 4, 5].map(c => [c, 7]), [1, 2, 3, 4, 5].map(r => [7, r]), [13, 12, 11, 10, 9].map(c => [c, 7]), [13, 12, 11, 10, 9].map(r => [7, r])];
+const YARD = [[1.5, 1.5], [10.5, 1.5], [10.5, 10.5], [1.5, 10.5]];
+const yardSpot = (p, k) => [YARD[p][0] + (k % 2) * 2 + .5, YARD[p][1] + Math.floor(k / 2) * 2 + .5];
+/** Grid cell of a token (pos -1 = yard, 0..50 track, 51..55 home column, 56 finished). */
+function cell(p, k, pos) {
+  if (pos < 0) return yardSpot(p, k);
+  if (pos >= FINISH) return [7 + [-.5, 0, .5, 0][p] * 1.2 + (k % 2) * .3, 7 + [0, -.5, 0, .5][p] * 1.2 + (k >> 1) * .3];
+  if (pos > 50) return HOME[p][pos - 51];
+  return TRACK[(START[p] + pos) % 52];
+}
+const trackIdx = (p, pos) => pos >= 0 && pos <= 50 ? (START[p] + pos) % 52 : -1;
+let S;
+function newGame() { S = { tokens: [0, 1, 2, 3].map(() => [-1, -1, -1, -1]), turn: 0, dice: 0, rolled: false, rolling: 0, think: .6, mode: 'play', msg: 'Your turn — tap the dice', sixes: 0, done: [0, 0, 0, 0] } }
+function movable(p, d) { return S.tokens[p].map((pos, k) => ({ k, pos })).filter(t => t.pos < 0 ? d === 6 : t.pos + d <= FINISH).map(t => t.k) }
+function roll() {
+  if (S.rolled || S.rolling > 0) return;
+  S.rolling = .6; K.sfx('tap');
+}
+function afterRoll() {
+  S.dice = K.ri(1, 6); S.rolled = true;
+  const ms = movable(S.turn, S.dice);
+  if (!ms.length) { S.msg = `${NAMES[S.turn]} rolled ${S.dice} — no move`; S.think = .9; S.passing = true; return }
+  if (S.turn === 0) { S.msg = ms.length === 1 ? 'Moving your only token…' : `You rolled ${S.dice} — tap a glowing token`; if (ms.length === 1) S.think = .45, S.auto = ms[0] }
+  else S.think = .6;
+}
+function move(p, k) {
+  const d = S.dice, from = S.tokens[p][k], to = from < 0 ? 0 : from + d;
+  S.tokens[p][k] = to; K.sfx('click');
+  let extra = d === 6, msg = '';
+  const ti = trackIdx(p, to);
+  if (ti >= 0 && !SAFE.includes(ti)) for (let q = 0; q < 4; q++) if (q !== p) S.tokens[q].forEach((pos, j) => { if (trackIdx(q, pos) === ti) { S.tokens[q][j] = -1; extra = true; msg = `${NAMES[p]} captured ${NAMES[q]}!`; K.sfx('hit'); const [cx, cy] = TRACK[ti]; K.burst(BX + cx * CS + CS / 2, BY + cy * CS + CS / 2, COL[q], 16) } });
+  if (to === FINISH) { extra = true; msg = `${NAMES[p]} got a token home!`; K.sfx('coin') }
+  if (S.tokens[p].every(x => x === FINISH)) { S.mode = 'over'; S.winner = p; if (!p) { K.best(K.best() + 1); K.sfx('win') } else K.sfx('lose'); return }
+  S.rolled = false; S.auto = null;
+  if (extra && d === 6) S.sixes++; else S.sixes = 0;
+  if (!extra || S.sixes >= 3) { S.turn = (p + 1) % 4; S.sixes = 0 }
+  S.msg = msg || (S.turn === 0 ? 'Your turn — tap the dice' : `${NAMES[S.turn]}'s turn`); S.think = .7;
+}
+function cpuPick(p) {
+  const d = S.dice, ms = movable(p, d);
+  const score = k => {
+    const from = S.tokens[p][k], to = from < 0 ? 0 : from + d, ti = trackIdx(p, to); let s = to;
+    if (to === FINISH) s += 1000;
+    if (ti >= 0) for (let q = 0; q < 4; q++) if (q !== p && S.tokens[q].some(pos => trackIdx(q, pos) === ti) && !SAFE.includes(ti)) s += 600;
+    if (from < 0) s += 400; if (ti >= 0 && SAFE.includes(ti)) s += 120; if (to > 50) s += 200;
+    return s;
+  };
+  return ms.sort((a, b) => score(b) - score(a))[0];
+}
+const DICE = { x: W / 2 - 34, y: 470, w: 68, h: 68 };
+K.on('down', (x, y) => {
+  if (S.mode === 'over') { newGame(); return }
+  if (S.turn !== 0) return;
+  if (!S.rolled) { if (K.hit(DICE, x, y) || y > 450) roll(); return }
+  const ms = movable(0, S.dice);
+  for (const k of ms) { const [cx, cy] = cell(0, k, S.tokens[0][k]); if (K.dist(x, y, BX + cx * CS + CS / 2, BY + cy * CS + CS / 2) < 16) return move(0, k) }
+});
+K.on('key', k => { if (k === ' ' && S.turn === 0 && !S.rolled) roll() });
+function update(dt) {
+  if (S.mode !== 'play') return;
+  if (S.rolling > 0) { S.rolling -= dt; S.face = K.ri(1, 6); if (S.rolling <= 0) afterRoll(); return }
+  S.think -= dt; if (S.think > 0) return;
+  if (S.passing) { S.passing = false; S.rolled = false; S.turn = (S.turn + 1) % 4; S.sixes = 0; S.msg = S.turn === 0 ? 'Your turn — tap the dice' : `${NAMES[S.turn]}'s turn`; S.think = .5; return }
+  if (S.turn === 0) { if (S.auto != null) move(0, S.auto); return }
+  if (!S.rolled) roll(); else move(S.turn, cpuPick(S.turn));
+}
+function drawBoard() {
+  K.shadow(20, 8); K.rr(BX - 6, BY - 6, CS * 15 + 12, CS * 15 + 12, 10); g.fillStyle = '#fff'; g.fill(); K.noShadow();
+  for (let p = 0; p < 4; p++) {
+    const [yx, yy] = [[0, 0], [9, 0], [9, 9], [0, 9]][p];
+    g.fillStyle = COL[p]; g.fillRect(BX + yx * CS, BY + yy * CS, CS * 6, CS * 6);
+    K.rr(BX + (yx + 1) * CS, BY + (yy + 1) * CS, CS * 4, CS * 4, 10); g.fillStyle = '#fff'; g.fill();
+    for (let k = 0; k < 4; k++) { const [sx, sy] = yardSpot(p, k); K.circle(BX + sx * CS + CS / 2, BY + sy * CS + CS / 2, 11, COL[p] + '55') }
+    HOME[p].forEach(([cx, cy]) => { g.fillStyle = COL[p]; g.fillRect(BX + cx * CS, BY + cy * CS, CS, CS) });
+  }
+  TRACK.forEach(([cx, cy], i) => {
+    const x = BX + cx * CS, y = BY + cy * CS, st = START.indexOf(i);
+    if (st >= 0) { g.fillStyle = COL[st]; g.fillRect(x, y, CS, CS) }
+    g.strokeStyle = '#adb5bd'; g.lineWidth = 1; g.strokeRect(x + .5, y + .5, CS - 1, CS - 1);
+    if (SAFE.includes(i)) K.text('★', x + CS / 2, y + CS / 2 + 6, 15, st >= 0 ? '#fff' : '#adb5bd', 'center', 400, '"Segoe UI Symbol",serif');
+  });
+  HOME.forEach(h => h.forEach(([cx, cy]) => { g.strokeStyle = 'rgba(255,255,255,.6)'; g.strokeRect(BX + cx * CS + .5, BY + cy * CS + .5, CS - 1, CS - 1) }));
+  const cx = BX + 7.5 * CS, cy = BY + 7.5 * CS, h = CS * 1.5;
+  [[-1, -1, -1, 1], [-1, -1, 1, -1], [1, -1, 1, 1], [-1, 1, 1, 1]].forEach(([a, b, c, d], p) => { g.fillStyle = COL[p]; g.beginPath(); g.moveTo(cx + a * h, cy + b * h); g.lineTo(cx + c * h, cy + d * h); g.lineTo(cx, cy); g.fill() });
+}
+function token(p, x, y, glow) {
+  if (glow) { K.circle(x, y, 14 + Math.sin(K.t * 8) * 2, 'rgba(255,255,255,.7)') }
+  g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(x + 1, y + 6, 8, 3, 0, 0, 7); g.fill();
+  const gr = g.createRadialGradient(x - 3, y - 5, 1, x, y - 2, 10); gr.addColorStop(0, '#fff'); gr.addColorStop(.25, COL[p]); gr.addColorStop(1, K.shade(COL[p], -35));
+  K.circle(x, y - 2, 9, gr); g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); g.arc(x, y - 2, 9, 0, 7); g.stroke();
+  K.circle(x, y - 2, 3.5, 'rgba(255,255,255,.75)');
+}
+function dice(x, y, v) {
+  K.shadow(10, 5); K.rr(x, y, 68, 68, 14); g.fillStyle = '#fff'; g.fill(); K.noShadow();
+  g.strokeStyle = COL[S.turn]; g.lineWidth = 4; g.stroke();
+  const P = { 1: [[1, 1]], 2: [[0, 0], [2, 2]], 3: [[0, 0], [1, 1], [2, 2]], 4: [[0, 0], [2, 0], [0, 2], [2, 2]], 5: [[0, 0], [2, 0], [1, 1], [0, 2], [2, 2]], 6: [[0, 0], [2, 0], [0, 1], [2, 1], [0, 2], [2, 2]] }[v || 1];
+  P.forEach(([a, b]) => K.circle(x + 16 + a * 18, y + 16 + b * 18, 6, v === 1 || v === 6 ? '#c92a2a' : '#212529'));
+}
+function draw() {
+  g.fillStyle = K.vgrad(0, H, ['#22345e', '#101a33']); g.fillRect(0, 0, W, H);
+  K.bar('Ludo', S.mode === 'play' ? NAMES[S.turn] + "'s turn" : '', 'Wins ' + K.best(), { bg: 'rgba(0,0,0,.35)', midCol: COL[S.turn] });
+  K.text(S.msg, W / 2, 80, 13, '#fff', 'center', 800);
+  drawBoard();
+  const ms = S.turn === 0 && S.rolled ? movable(0, S.dice) : [];
+  for (let p = 0; p < 4; p++) S.tokens[p].forEach((pos, k) => { const [cx, cy] = cell(p, k, pos); token(p, BX + cx * CS + CS / 2, BY + cy * CS + CS / 2, p === 0 && ms.includes(k)) });
+  dice(DICE.x, DICE.y, S.rolling > 0 ? S.face : S.dice);
+  K.text(S.turn === 0 && !S.rolled ? 'Tap the dice to roll' : `${NAMES[S.turn]} rolled ${S.dice || '—'}`, W / 2, 560, 13, '#dfe6ff', 'center', 700);
+  for (let p = 0; p < 4; p++) { const home = S.tokens[p].filter(x => x === FINISH).length; K.circle(54 + p * 84, 596, 7, COL[p]); K.text(`${NAMES[p]} ${home}/4`, 66 + p * 84, 601, 11, '#dfe6ff', 'left', 700) }
+  if (S.mode === 'over') K.panel(S.winner ? NAMES[S.winner] + ' wins!' : 'YOU WIN!', ['All four tokens home', 'Wins: ' + K.best(), 'Tap for a new game'], { accent: COL[S.winner] });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

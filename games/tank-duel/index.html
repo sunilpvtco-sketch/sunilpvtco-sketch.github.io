@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tank Duel</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Tank Duel — artillery against the CPU over destructible hills. Set angle and power, mind the wind, and fire. */
+const K = Kit({ id: 'tank-duel', title: 'Tank Duel', bg: '#ffd8a8' });
+const { g, W, H } = K;
+const GROUND_H = 520, GRAV = 260;
+let S;
+function terrain() { const t = [], a = K.rand(0, 6), b = K.rand(0, 6); for (let x = 0; x <= W; x++) t.push(380 + Math.sin(x * .02 + a) * 40 + Math.sin(x * .007 + b) * 60); return t }
+function newGame() { S = { t: terrain(), tanks: [{ x: 50, hp: 100, ang: 50, pow: 60, col: '#2f9e44' }, { x: W - 50, hp: 100, ang: 130, pow: 60, col: '#c92a2a' }], turn: 0, shell: null, wind: K.rand(-30, 30), mode: 'title', think: 0, wins: 0 }; S.tanks.forEach(settle) }
+function settle(tk) { tk.y = S.t[Math.round(K.clamp(tk.x, 0, W))] }
+function fire(tk) { const a = tk.ang * Math.PI / 180, v = tk.pow * 5.6; S.shell = { x: tk.x + Math.cos(a) * 20, y: tk.y - 14 - Math.sin(a) * 20, vx: Math.cos(a) * v, vy: -Math.sin(a) * v, trail: [] }; K.sfx('boom') }
+function explode(x, y) {
+  K.burst(x, y, '#ff922b', 30, 220); K.shake = .3; K.sfx('hit');
+  for (let i = Math.max(0, Math.round(x - 30)); i <= Math.min(W, Math.round(x + 30)); i++) { const d = Math.sqrt(Math.max(0, 900 - (i - x) ** 2)); if (S.t[i] < y + d) S.t[i] = Math.max(S.t[i], y + d) }
+  S.tanks.forEach((tk, i) => { const d = K.dist(x, y, tk.x, tk.y - 8); if (d < 45) { const dmg = Math.round((45 - d) * 1.4); tk.hp = Math.max(0, tk.hp - dmg); K.float('-' + dmg, tk.x, tk.y - 40, '#ff6b6b') } settle(tk) });
+  S.shell = null;
+  const dead = S.tanks.findIndex(tk => tk.hp <= 0);
+  if (dead >= 0) { S.mode = 'over'; S.winner = 1 - dead; if (S.winner === 0) { K.best(K.best() + 1); K.sfx('win') } else K.sfx('lose'); return }
+  S.turn = 1 - S.turn; S.wind = K.clamp(S.wind + K.rand(-10, 10), -40, 40); if (S.turn === 1) S.think = 1.2;
+}
+function cpuAim() {
+  const me = S.tanks[1], foe = S.tanks[0]; let best = null;
+  for (let ang = 100; ang <= 170; ang += 5) for (let pow = 30; pow <= 100; pow += 4) {
+    const a = ang * Math.PI / 180, v = pow * 5.6; let x = me.x, y = me.y - 14, vx = Math.cos(a) * v, vy = -Math.sin(a) * v;
+    for (let k = 0; k < 400; k++) { vx += S.wind * .02; vy += GRAV * .02; x += vx * .02; y += vy * .02; if (x < 0 || x > W || y >= S.t[Math.round(K.clamp(x, 0, W))]) break }
+    const d = Math.abs(x - foe.x); if (!best || d < best.d) best = { d, ang, pow };
+  }
+  me.ang = best.ang; me.pow = K.clamp(best.pow + K.rand(-5, 5), 20, 100); fire(me);
+}
+const BT = { aL: { x: 10, y: 560, w: 52, h: 52 }, aR: { x: 66, y: 560, w: 52, h: 52 }, pD: { x: 126, y: 560, w: 52, h: 52 }, pU: { x: 182, y: 560, w: 52, h: 52 }, fire: { x: 246, y: 560, w: 104, h: 52 } };
+let hold = null;
+K.on('down', (x, y) => {
+  if (S.mode === 'title') { S.mode = 'play'; return } if (S.mode === 'over') return newGame();
+  if (S.turn !== 0 || S.shell) return;
+  if (K.hit(BT.fire, x, y)) return fire(S.tanks[0]);
+  hold = Object.keys(BT).find(k => k !== 'fire' && K.hit(BT[k], x, y)) || null;
+});
+K.on('up', () => hold = null);
+K.on('key', k => { if (S.turn !== 0 || S.shell || S.mode !== 'play') return; if (k === ' ' || k === 'Enter') fire(S.tanks[0]) });
+function update(dt) {
+  if (S.mode !== 'play') return; const me = S.tanks[0];
+  if (S.turn === 0 && !S.shell) { const h = hold || (K.held('ArrowLeft') ? 'aL' : K.held('ArrowRight') ? 'aR' : K.held('ArrowDown') ? 'pD' : K.held('ArrowUp') ? 'pU' : null); if (h === 'aL') me.ang = Math.min(170, me.ang + 50 * dt); if (h === 'aR') me.ang = Math.max(10, me.ang - 50 * dt); if (h === 'pD') me.pow = Math.max(15, me.pow - 30 * dt); if (h === 'pU') me.pow = Math.min(100, me.pow + 30 * dt) }
+  if (S.turn === 1 && !S.shell) { S.think -= dt; if (S.think <= 0) cpuAim() }
+  const s = S.shell; if (!s) return;
+  for (let k = 0; k < 3; k++) { s.vx += S.wind * dt / 3; s.vy += GRAV * dt / 3; s.x += s.vx * dt / 3; s.y += s.vy * dt / 3; if (s.x < -20 || s.x > W + 20) { S.shell = null; S.turn = 1 - S.turn; if (S.turn === 1) S.think = 1.2; return } if (s.y >= S.t[Math.round(K.clamp(s.x, 0, W))] || S.tanks.some(tk => K.dist(s.x, s.y, tk.x, tk.y - 8) < 14)) return explode(s.x, s.y) }
+  s.trail.push([s.x, s.y]); if (s.trail.length > 30) s.trail.shift();
+}
+function tank(tk) {
+  const a = tk.ang * Math.PI / 180;
+  g.save(); g.translate(tk.x, tk.y);
+  g.strokeStyle = '#343a40'; g.lineWidth = 5; g.beginPath(); g.moveTo(0, -12); g.lineTo(Math.cos(a) * 22, -12 - Math.sin(a) * 22); g.stroke();
+  K.rr(-18, -10, 36, 12, 5); g.fillStyle = tk.col; g.fill(); g.beginPath(); g.arc(0, -10, 10, Math.PI, 0); g.fill();
+  K.rr(-20, -2, 40, 8, 4); g.fillStyle = '#343a40'; g.fill(); for (let k = -15; k <= 15; k += 7.5) K.circle(k, 2, 3, '#868e96');
+  g.restore();
+  K.rr(tk.x - 22, tk.y - 44, 44, 6, 3); g.fillStyle = 'rgba(0,0,0,.4)'; g.fill(); K.rr(tk.x - 22, tk.y - 44, 44 * tk.hp / 100, 6, 3); g.fillStyle = tk.hp > 40 ? '#51cf66' : '#ff6b6b'; g.fill();
+}
+function draw() {
+  g.fillStyle = K.vgrad(0, H, ['#ffa94d', '#ffe8cc']); g.fillRect(0, 0, W, H); K.circle(70, 120, 40, '#fff4e6');
+  g.fillStyle = '#e8590c33'; g.beginPath(); g.moveTo(0, 360); for (let x = 0; x <= W; x += 10) g.lineTo(x, 300 - Math.abs(Math.sin(x * .01)) * 80); g.lineTo(W, 360); g.fill();
+  g.beginPath(); g.moveTo(0, H); S.t.forEach((y, x) => g.lineTo(x, y)); g.lineTo(W, H); g.closePath();
+  const gr = g.createLinearGradient(0, 300, 0, H); gr.addColorStop(0, '#8a5a2b'); gr.addColorStop(1, '#3b2412'); g.fillStyle = gr; g.fill();
+  g.strokeStyle = '#5c940d'; g.lineWidth = 5; g.beginPath(); S.t.forEach((y, x) => g.lineTo(x, y + 2)); g.stroke();
+  S.tanks.forEach(tank);
+  if (S.shell) { S.shell.trail.forEach(([x, y], i) => K.circle(x, y, 1 + i / 12, `rgba(80,80,80,${i / 40})`)); K.circle(S.shell.x, S.shell.y, 4, '#212529') }
+  K.bar(`You ${S.tanks[0].hp}`, S.turn ? 'CPU AIMING' : 'YOUR TURN', `CPU ${S.tanks[1].hp}`, { bg: 'rgba(0,0,0,.45)' });
+  K.text(`Wind ${S.wind < 0 ? '←' : '→'} ${Math.abs(Math.round(S.wind))}`, W / 2, 70, 14, '#5c2e00', 'center', 900);
+  g.fillStyle = '#3b2412'; g.fillRect(0, 548, W, H - 548);
+  K.button(BT.aL, '↺', { col: '#495057', size: 20 }); K.button(BT.aR, '↻', { col: '#495057', size: 20 }); K.button(BT.pD, '−', { col: '#495057', size: 22 }); K.button(BT.pU, '+', { col: '#495057', size: 22 });
+  K.button(BT.fire, 'FIRE', { col: '#c92a2a', disabled: S.turn !== 0 || !!S.shell });
+  K.text(`Angle ${Math.round(S.tanks[0].ang)}°  ·  Power ${Math.round(S.tanks[0].pow)}  ·  Wins ${K.best()}`, W / 2, 630, 11, '#ffe8cc', 'center', 700);
+  if (S.mode === 'title') K.panel('TANK DUEL', ['↺ ↻ change angle · − + change power', 'Wind pushes your shell', 'Shots dig craters in the hills', 'Tap to start']);
+  if (S.mode === 'over') K.panel(S.winner ? 'CPU WINS' : 'VICTORY!', [S.winner ? 'Your tank was destroyed' : 'The enemy tank is down', 'Wins: ' + K.best(), 'Tap for a new battle'], { accent: S.winner ? '#ff8787' : '#ffd43b' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

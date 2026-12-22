@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Snakes & Ladders</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Snakes & Ladders — race the CPU from 1 to 100. Ladders lift you, snakes slide you down. Exact roll to finish. */
+const K = Kit({ id: 'snakes-ladders', title: 'Snakes & Ladders', bg: '#16324f' });
+const { g, W, H } = K;
+const CS = 34, BX = 10, BY = 110;
+const LADDERS = { 4: 25, 13: 46, 33: 49, 42: 63, 50: 69, 62: 81, 74: 92 }, SNAKES = { 27: 5, 40: 3, 43: 18, 54: 31, 66: 45, 76: 58, 89: 53, 99: 41 };
+const COLS = ['#e03131', '#1971c2'], NAMES = ['You', 'CPU'];
+const TILE = ['#fff3bf', '#d3f9d8', '#d0ebff', '#ffe3e3', '#f3d9fa'];
+const xy = n => { const i = n - 1, r = Math.floor(i / 10), c = r % 2 ? 9 - i % 10 : i % 10; return [BX + c * CS + CS / 2, BY + (9 - r) * CS + CS / 2] };
+let S;
+function newGame() { S = { pos: [0, 0], disp: [0, 0], turn: 0, dice: 1, rolling: 0, anim: null, mode: 'play', think: 0, msg: 'Your turn — tap the dice' } }
+function roll() { if (S.rolling > 0 || S.anim) return; S.rolling = .55; K.sfx('tap') }
+function afterRoll() {
+  S.dice = K.ri(1, 6); const p = S.turn, to = S.pos[p] + S.dice;
+  if (to > 100) { S.msg = `${NAMES[p]} rolled ${S.dice} — need exactly ${100 - S.pos[p]}`; return nextTurn() }
+  S.anim = { p, path: [...Array(S.dice)].map((_, i) => S.pos[p] + i + 1), t: 0 }; S.pos[p] = to;
+}
+function land(p) {
+  const n = S.pos[p];
+  if (LADDERS[n]) { S.pos[p] = LADDERS[n]; S.msg = `${NAMES[p]} climbed a ladder to ${S.pos[p]}!`; K.sfx('coin'); S.anim = { p, path: [S.pos[p]], t: 0, slide: true } ; return }
+  if (SNAKES[n]) { S.pos[p] = SNAKES[n]; S.msg = `${NAMES[p]} hit a snake, down to ${S.pos[p]}`; K.sfx('lose'); S.anim = { p, path: [S.pos[p]], t: 0, slide: true }; return }
+  if (n === 100) { S.mode = 'over'; S.winner = p; if (!p) { K.best(K.best() + 1); K.sfx('win'); K.burst(...xy(100), '#ffd166', 40) } else K.sfx('lose'); return }
+  if (S.dice === 6) { S.msg = `${NAMES[p]} rolled a 6 — roll again!`; S.think = .7; return }
+  nextTurn();
+}
+function nextTurn() { S.turn = 1 - S.turn; S.think = .8; if (!S.msg.includes('—') || S.turn === 0) S.msg = S.turn ? 'CPU is rolling…' : 'Your turn — tap the dice' }
+K.on('down', (x, y) => { if (S.mode === 'over') return newGame(); if (S.turn === 0 && y > 460) roll() });
+K.on('key', k => { if (k === ' ' && S.turn === 0) roll() });
+function update(dt) {
+  if (S.mode !== 'play') return;
+  if (S.rolling > 0) { S.rolling -= dt; S.face = K.ri(1, 6); if (S.rolling <= 0) afterRoll(); return }
+  if (S.anim) {
+    const a = S.anim; a.t += dt * (a.slide ? 1.6 : 6);
+    if (a.t >= a.path.length) { S.disp[a.p] = a.path[a.path.length - 1]; const was = a; S.anim = null; if (!was.slide) land(was.p); else if (S.pos[was.p] !== 100) { S.dice === 6 ? (S.think = .7) : nextTurn() } return }
+    if (!a.slide && Math.floor(a.t) !== a.last) { a.last = Math.floor(a.t); K.sfx('click') }
+    return;
+  }
+  if (S.turn === 1) { S.think -= dt; if (S.think <= 0) roll() }
+}
+function ladder(a, b) {
+  const [x1, y1] = xy(a), [x2, y2] = xy(b), ang = Math.atan2(y2 - y1, x2 - x1), nx = -Math.sin(ang) * 7, ny = Math.cos(ang) * 7, len = Math.hypot(x2 - x1, y2 - y1);
+  g.strokeStyle = '#8a5a2b'; g.lineWidth = 4; g.lineCap = 'round';
+  for (const s of [-1, 1]) { g.beginPath(); g.moveTo(x1 + nx * s, y1 + ny * s); g.lineTo(x2 + nx * s, y2 + ny * s); g.stroke() }
+  g.lineWidth = 3; g.strokeStyle = '#b07a3f';
+  for (let t = 12; t < len - 6; t += 12) { const px = x1 + (x2 - x1) * t / len, py = y1 + (y2 - y1) * t / len; g.beginPath(); g.moveTo(px - nx, py - ny); g.lineTo(px + nx, py + ny); g.stroke() }
+}
+function snake(a, b, i) {
+  const [x1, y1] = xy(a), [x2, y2] = xy(b), col = ['#2f9e44', '#e8590c', '#7048e8', '#c2255c', '#1098ad', '#5c940d', '#d6336c', '#f08c00'][i % 8];
+  const mx = (x1 + x2) / 2 + (i % 2 ? 30 : -30), my = (y1 + y2) / 2;
+  g.lineCap = 'round'; g.strokeStyle = 'rgba(0,0,0,.3)'; g.lineWidth = 11; g.beginPath(); g.moveTo(x1 + 2, y1 + 3); g.quadraticCurveTo(mx + 2, my + 3, x2 + 2, y2 + 3); g.stroke();
+  g.strokeStyle = col; g.lineWidth = 9; g.beginPath(); g.moveTo(x1, y1); g.quadraticCurveTo(mx, my, x2, y2); g.stroke();
+  g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 2; g.setLineDash([3, 6]); g.beginPath(); g.moveTo(x1, y1); g.quadraticCurveTo(mx, my, x2, y2); g.stroke(); g.setLineDash([]);
+  K.circle(x1, y1, 8, col); K.circle(x1 - 3, y1 - 2, 2, '#fff'); K.circle(x1 + 3, y1 - 2, 2, '#fff'); K.circle(x1 - 3, y1 - 2, 1, '#000'); K.circle(x1 + 3, y1 - 2, 1, '#000');
+}
+function draw() {
+  g.fillStyle = K.vgrad(0, H, ['#1e4a72', '#0e2238']); g.fillRect(0, 0, W, H);
+  K.bar('You ' + S.pos[0], 'SNAKES & LADDERS', 'CPU ' + S.pos[1], { bg: 'rgba(0,0,0,.35)' });
+  K.text(S.msg, W / 2, 80, 13, '#fff', 'center', 800);
+  K.shadow(16, 6); K.rr(BX - 4, BY - 4, CS * 10 + 8, CS * 10 + 8, 8); g.fillStyle = '#fff'; g.fill(); K.noShadow();
+  for (let n = 1; n <= 100; n++) { const [x, y] = xy(n); g.fillStyle = TILE[(n + Math.floor((n - 1) / 10)) % 5]; g.fillRect(x - CS / 2, y - CS / 2, CS, CS); K.text(String(n), x - CS / 2 + 3, y - CS / 2 + 11, 9, '#495057', 'left', 700) }
+  Object.entries(LADDERS).forEach(([a, b]) => ladder(+a, b));
+  Object.entries(SNAKES).forEach(([a, b], i) => snake(+a, b, i));
+  for (const p of [0, 1]) {
+    let n = S.disp[p], [x, y] = n ? xy(n) : [BX - 2 + p * 18, BY + CS * 10 + 22];
+    if (S.anim && S.anim.p === p) { const a = S.anim, k = Math.min(a.path.length - 1, Math.floor(a.t)), f = a.t - k, from = k ? a.path[k - 1] : S.disp[p], to = a.path[k]; const A = from ? xy(from) : [x, y], B = xy(to); x = K.lerp(A[0], B[0], f); y = K.lerp(A[1], B[1], f) - (a.slide ? 0 : Math.sin(f * Math.PI) * 10) }
+    x += p ? 6 : -6;
+    g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(x, y + 9, 7, 3, 0, 0, 7); g.fill();
+    K.circle(x, y, 9, COLS[p]); K.circle(x - 3, y - 3, 3, 'rgba(255,255,255,.7)');
+  }
+  const dx = W / 2 - 32, dy = 482; K.shadow(10, 5); K.rr(dx, dy, 64, 64, 14); g.fillStyle = '#fff'; g.fill(); K.noShadow(); g.strokeStyle = COLS[S.turn]; g.lineWidth = 4; g.stroke();
+  const v = S.rolling > 0 ? S.face : S.dice, P = { 1: [[1, 1]], 2: [[0, 0], [2, 2]], 3: [[0, 0], [1, 1], [2, 2]], 4: [[0, 0], [2, 0], [0, 2], [2, 2]], 5: [[0, 0], [2, 0], [1, 1], [0, 2], [2, 2]], 6: [[0, 0], [2, 0], [0, 1], [2, 1], [0, 2], [2, 2]] }[v];
+  P.forEach(([a, b]) => K.circle(dx + 15 + a * 17, dy + 15 + b * 17, 5.5, '#212529'));
+  K.text(S.turn === 0 ? 'Tap the dice to roll' : 'CPU’s turn', W / 2, 570, 13, '#dfe6ff', 'center', 700);
+  K.text('Wins ' + K.best(), W / 2, 600, 12, '#9fb2d6', 'center', 700);
+  if (S.mode === 'over') K.panel(S.winner ? 'CPU WINS' : 'YOU WIN!', [S.winner ? 'The CPU reached 100 first' : 'You reached square 100!', 'Wins: ' + K.best(), 'Tap to play again'], { accent: S.winner ? '#ff8787' : '#ffd166' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

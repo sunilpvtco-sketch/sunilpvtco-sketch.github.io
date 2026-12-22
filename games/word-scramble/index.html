@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Word Scramble</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Word Scramble — unscramble as many words as you can in 90 seconds. Longer words score more. */
+const K = Kit({ id: 'word-scramble', title: 'Word Scramble', bg: '#0b7285' });
+const { g, W, H } = K;
+const WORDS = ('APPLE BEACH CHAIR DANCE EAGLE FLAME GHOST HOUSE IMAGE JUICE KNIFE LEMON MAGIC NIGHT OCEAN PIANO QUEEN RIVER SMILE TIGER UNCLE VOICE WATER YOUTH ZEBRA BRAIN CLOUD DREAM EARTH FRUIT GLASS HEART LIGHT MONEY NORTH PLANT RADIO SHEEP STORM TRAIN WORLD ' +
+  'ANCHOR BRIDGE CASTLE DRAGON ENGINE FOREST GARDEN HAMMER ISLAND JUNGLE KITTEN LADDER MARKET NEEDLE ORANGE PEPPER RABBIT SILVER TEMPLE VALLEY WINDOW YELLOW BOTTLE CANDLE ' +
+  'BALLOON CAPTAIN DOLPHIN FREEDOM GLACIER HARVEST JOURNEY KINGDOM LANTERN MORNING PYRAMID RAINBOW SUNRISE THUNDER VOLCANO WEATHER').split(' ');
+const TIME = 90;
+let S;
+function scramble(w) { let s; do { s = K.shuffle([...w]) } while (s.join('') === w); return s }
+function nextWord() { const w = K.pick(WORDS.filter(x => x !== S.word)); S.word = w; S.tiles = scramble(w).map((ch, i) => ({ ch, used: false, x: 0, y: 0 })); S.guess = []; S.hint = 0 }
+function newGame() { S = { mode: 'play', time: TIME, score: 0, solved: 0, streak: 0, word: '' }; nextWord() }
+const tileX = (i, n) => W / 2 - (n * 46 - 6) / 2 + i * 46;
+function check() {
+  const g2 = S.guess.map(i => S.tiles[i].ch).join('');
+  if (g2.length < S.word.length) return;
+  if (g2 === S.word) { S.streak++; const pts = S.word.length * 10 + S.streak * 5 - S.hint * 10; S.score += Math.max(10, pts); S.solved++; S.time = Math.min(TIME, S.time + 4); K.float('+' + Math.max(10, pts), W / 2, 300, '#ffd43b', 26); K.sfx('coin'); nextWord() }
+  else { S.streak = 0; K.sfx('bad'); K.shake = .2; S.wrong = .5; S.guess = []; S.tiles.forEach(t => t.used = false) }
+}
+const B = { clear: { x: 20, y: 470, w: 100, h: 46 }, hint: { x: 130, y: 470, w: 100, h: 46 }, skip: { x: 240, y: 470, w: 100, h: 46 } };
+K.on('down', (x, y) => {
+  if (S.mode === 'over') return newGame();
+  const n = S.tiles.length;
+  for (let i = 0; i < n; i++) if (!S.tiles[i].used && K.hit({ x: tileX(i, n), y: 360, w: 40, h: 50 }, x, y)) { S.tiles[i].used = true; S.guess.push(i); K.sfx('click'); return check() }
+  for (let k = S.guess.length - 1; k >= 0; k--) if (K.hit({ x: tileX(k, n), y: 240, w: 40, h: 50 }, x, y)) { const [i] = S.guess.splice(k, 1); S.tiles[i].used = false; return }
+  if (K.hit(B.clear, x, y)) { S.guess = []; S.tiles.forEach(t => t.used = false) }
+  if (K.hit(B.hint, x, y) && S.hint < S.word.length - 1) { S.guess.forEach(i => S.tiles[i].used = false); S.guess = []; S.hint++; for (let k = 0; k < S.hint; k++) { const i = S.tiles.findIndex(t => !t.used && t.ch === S.word[k]); S.tiles[i].used = true; S.guess.push(i) } K.sfx('tap') }
+  if (K.hit(B.skip, x, y)) { S.streak = 0; S.time -= 5; nextWord() }
+});
+K.on('key', k => { if (S.mode !== 'play') { if (k === 'Enter') newGame(); return } const up = k.toUpperCase(); const i = S.tiles.findIndex(t => !t.used && t.ch === up); if (i >= 0) { S.tiles[i].used = true; S.guess.push(i); check() } if (k === 'Backspace' && S.guess.length) S.tiles[S.guess.pop()].used = false });
+function tile(x, y, ch, col, hl) { K.shadow(6, 4, 'rgba(0,0,0,.3)'); K.rr(x, y, 40, 50, 9); g.fillStyle = col; g.fill(); K.noShadow(); K.rr(x + 3, y + 3, 34, 18, 6); g.fillStyle = 'rgba(255,255,255,.35)'; g.fill(); K.text(ch, x + 20, y + 35, 26, hl ? '#fff' : '#212529', 'center', 900, 'Georgia,serif') }
+function draw() {
+  g.fillStyle = K.vgrad(0, H, ['#0c8599', '#0b4f5c']); g.fillRect(0, 0, W, H);
+  K.text('WORD SCRAMBLE', W / 2, 44, 26, '#fff', 'center', 900);
+  K.text(`Score ${S.score} · Solved ${S.solved} · Best ${K.best()}`, W / 2, 76, 14, '#c5f6fa', 'center', 700);
+  const f = Math.max(0, S.time / TIME); K.rr(30, 100, W - 60, 14, 7); g.fillStyle = 'rgba(0,0,0,.3)'; g.fill(); K.rr(30, 100, (W - 60) * f, 14, 7); g.fillStyle = f > .3 ? '#ffd43b' : '#ff6b6b'; g.fill();
+  K.text(Math.ceil(S.time) + 's', W / 2, 140, 16, '#fff', 'center', 900);
+  if (S.streak > 1) K.text(`🔥`.replace('🔥', '') + `Streak ×${S.streak}`, W / 2, 175, 14, '#ffd43b', 'center', 800);
+  const n = S.tiles.length;
+  for (let k = 0; k < n; k++) { const x = tileX(k, n); K.rr(x, 240, 40, 50, 9); g.strokeStyle = S.wrong > 0 ? '#ff6b6b' : 'rgba(255,255,255,.5)'; g.lineWidth = 2; g.setLineDash([5, 4]); g.stroke(); g.setLineDash([]); const i = S.guess[k]; if (i != null) tile(x, 240, S.tiles[i].ch, k < S.hint ? '#69db7c' : '#ffd43b', false) }
+  S.tiles.forEach((t, i) => { if (!t.used) tile(tileX(i, n), 360, t.ch, '#fff4e6', false) });
+  K.text(`${n} letters · tap tiles in order`, W / 2, 440, 12, '#c5f6fa', 'center', 600);
+  K.button(B.clear, 'Clear', { col: '#495057' }); K.button(B.hint, 'Hint', { col: '#2f9e44', disabled: S.hint >= n - 1 }); K.button(B.skip, 'Skip −5s', { col: '#e8590c', size: 13 });
+  if (S.mode === 'over') K.panel("TIME'S UP!", [`${S.solved} words · ${S.score} points`, 'Best ' + K.best(), 'Tap to play again']);
+}
+newGame();
+K.expose(() => S);
+K.run(dt => { if (S.mode !== 'play') return; S.time -= dt; S.wrong = Math.max(0, (S.wrong || 0) - dt); if (S.time <= 0) { S.mode = 'over'; K.best(S.score); K.sfx('lose') } }, draw);
+}
+</script>
+</body>
+</html>

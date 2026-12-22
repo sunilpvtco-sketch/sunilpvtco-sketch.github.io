@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tic Tac Glow</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Tic Tac Glow — noughts and crosses on a chalkboard vs CPU (Easy makes mistakes, Hard never loses) or a friend. */
+const K = Kit({ id: 'tic-tac-toe', title: 'Tic Tac Glow', bg: '#1f2a24' });
+const { g, W, H } = K;
+const CS = 100, BX = 30, BY = 170;
+const board = (() => { const c = K.noise(W, H, '#2b3a31', 26), x = c.getContext('2d'); for (let i = 0; i < 60; i++) { x.strokeStyle = `rgba(255,255,255,${Math.random() * .05})`; x.lineWidth = 6 + Math.random() * 20; x.beginPath(); const y = Math.random() * H; x.moveTo(0, y); x.bezierCurveTo(W / 3, y + 20, W * 2 / 3, y - 20, W, y + 10); x.stroke() } return c })();
+const LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+const MODES = ['Easy CPU', 'Hard CPU', '2 Players'];
+let mode = 1, score = { X: 0, O: 0, D: 0 }, S;
+function newGame() { S = { b: Array(9).fill(''), turn: 'X', over: false, line: null, think: 0, anim: Array(9).fill(0) } }
+const winner = b => { for (const l of LINES) if (b[l[0]] && l.every(i => b[i] === b[l[0]])) return { p: b[l[0]], l }; return b.every(Boolean) ? { p: 'D' } : null };
+function mm(b, p) {
+  const w = winner(b); if (w) return w.p === 'O' ? 10 : w.p === 'X' ? -10 : 0;
+  let best = p === 'O' ? -99 : 99;
+  for (let i = 0; i < 9; i++) if (!b[i]) { b[i] = p; const v = mm(b, p === 'O' ? 'X' : 'O'); b[i] = ''; best = p === 'O' ? Math.max(best, v) : Math.min(best, v) }
+  return best;
+}
+function cpu() {
+  const free = S.b.map((v, i) => v ? -1 : i).filter(i => i >= 0);
+  if (mode === 0 && Math.random() < .45) return place(K.pick(free));
+  let best = free[0], bv = -99; for (const i of K.shuffle(free)) { S.b[i] = 'O'; const v = mm(S.b, 'X'); S.b[i] = ''; if (v > bv) { bv = v; best = i } }
+  place(best);
+}
+function place(i) {
+  if (S.b[i] || S.over) return; S.b[i] = S.turn; S.anim[i] = 0; K.sfx('tap');
+  const w = winner(S.b);
+  if (w) { S.over = true; S.line = w.l; score[w.p]++; if (w.p === 'X' && mode < 2) { K.best(score.X); K.sfx('win') } else K.sfx(w.p === 'D' ? 'click' : 'lose'); return }
+  S.turn = S.turn === 'X' ? 'O' : 'X'; if (mode < 2 && S.turn === 'O') S.think = .45;
+}
+K.on('down', (x, y) => {
+  if (y > 560) { mode = (mode + 1) % 3; score = { X: 0, O: 0, D: 0 }; newGame(); return }
+  if (S.over) return newGame();
+  if (mode < 2 && S.turn === 'O') return;
+  const c = Math.floor((x - BX) / CS), r = Math.floor((y - BY) / CS); if (c >= 0 && c < 3 && r >= 0 && r < 3) place(r * 3 + c);
+});
+function update(dt) { S.anim = S.anim.map(a => Math.min(1, a + dt * 3)); if (!S.over && mode < 2 && S.turn === 'O') { S.think -= dt; if (S.think <= 0) cpu() } }
+function chalk(col, w, fn) { g.save(); g.strokeStyle = col; g.lineWidth = w; g.lineCap = 'round'; g.shadowColor = col; g.shadowBlur = 14; fn(); g.restore() }
+function draw() {
+  g.drawImage(board, 0, 0);
+  g.fillStyle = '#7a4a24'; g.fillRect(0, 0, W, 14); g.fillRect(0, H - 14, W, 14);
+  K.text('TIC TAC GLOW', W / 2, 60, 28, '#f1f3f5', 'center', 900);
+  K.text(`X ${score.X}   ·   Draws ${score.D}   ·   O ${score.O}`, W / 2, 96, 16, '#cfd8d3', 'center', 700);
+  K.text(S.over ? (winner(S.b).p === 'D' ? 'A draw!' : winner(S.b).p + ' wins!') + ' Tap to play again' : (S.turn === 'X' ? 'X to play' : mode < 2 ? 'CPU is thinking…' : 'O to play'), W / 2, 140, 15, '#ffd166', 'center', 800);
+  chalk('rgba(240,240,235,.85)', 5, () => { for (const k of [1, 2]) { g.beginPath(); g.moveTo(BX + k * CS, BY + 6); g.lineTo(BX + k * CS + 3, BY + 3 * CS - 6); g.stroke(); g.beginPath(); g.moveTo(BX + 6, BY + k * CS); g.lineTo(BX + 3 * CS - 6, BY + k * CS - 3); g.stroke() } });
+  S.b.forEach((v, i) => {
+    if (!v) return; const x = BX + (i % 3) * CS + CS / 2, y = BY + Math.floor(i / 3) * CS + CS / 2, a = S.anim[i], s = 30;
+    if (v === 'X') chalk('#4dd4ff', 8, () => { g.beginPath(); g.moveTo(x - s, y - s); g.lineTo(x - s + 2 * s * Math.min(1, a * 2), y - s + 2 * s * Math.min(1, a * 2)); g.stroke(); if (a > .5) { const b = (a - .5) * 2; g.beginPath(); g.moveTo(x + s, y - s); g.lineTo(x + s - 2 * s * b, y - s + 2 * s * b); g.stroke() } });
+    else chalk('#ff6b9a', 8, () => { g.beginPath(); g.arc(x, y, s, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * a); g.stroke() });
+  });
+  if (S.line) chalk('#ffd166', 7, () => { const [a, , b] = S.line, p = i => [BX + (i % 3) * CS + CS / 2, BY + Math.floor(i / 3) * CS + CS / 2]; g.beginPath(); g.moveTo(...p(a)); g.lineTo(...p(b)); g.stroke() });
+  K.button({ x: 80, y: 570, w: 200, h: 44 }, 'Mode: ' + MODES[mode], { col: '#5c7a5f' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

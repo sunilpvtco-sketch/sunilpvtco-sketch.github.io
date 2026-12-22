@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crazy Eights</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Crazy Eights — you vs 2 CPU players. Match suit or rank; eights are wild. First to empty their hand wins. */
+const K = Kit({ id: 'crazy-eights', title: 'Crazy Eights', bg: '#3a0d2e' });
+const { g, W, H } = K, C = K.cards;
+const felt = K.felt(W, H, '#6b1d55');
+const NAMES = ['You', 'Maya', 'Leo'];
+let S;
+function start() {
+  const deck = C.deck(0); const hands = [[], [], []];
+  for (let i = 0; i < 7; i++) for (const h of hands) h.push(deck.pop());
+  let top; do { top = deck.pop(); if (top.r === 7) deck.unshift(top) } while (top.r === 7);
+  S = { mode: 'play', deck, hands, pile: [top], suit: top.s, turn: 0, msg: 'Your turn — play a matching card or draw', think: 0, pick: null, wins: S ? S.wins : 0 };
+}
+const top = () => S.pile[S.pile.length - 1];
+const playable = c => c.r === 7 || c.s === S.suit || c.r === top().r;
+function play(p, c, suit) {
+  const h = S.hands[p]; h.splice(h.indexOf(c), 1); S.pile.push(c); S.suit = c.r === 7 ? suit : c.s; K.sfx('card');
+  if (c.r === 7) K.float('Suit: ' + C.SUITS[S.suit], W / 2, 250, '#ffd166');
+  if (!h.length) return end(p);
+  next();
+}
+function drawCard(p) {
+  if (!S.deck.length) { const t = S.pile.pop(); S.deck = K.shuffle(S.pile); S.pile = [t] }
+  if (!S.deck.length) { next(); return null }
+  const c = S.deck.pop(); S.hands[p].push(c); K.sfx('tap'); return c;
+}
+function next() { S.turn = (S.turn + 1) % 3; S.think = .9; S.msg = S.turn ? NAMES[S.turn] + ' is thinking…' : 'Your turn — play a matching card or draw' }
+function cpu() {
+  const p = S.turn, h = S.hands[p];
+  let opts = h.filter(playable).sort((a, b) => (a.r === 7) - (b.r === 7) || b.r - a.r);
+  if (!opts.length) { const c = drawCard(p); if (c && playable(c)) opts = [c]; else { if (c) next(); return } }
+  const c = opts[0], counts = [0, 0, 0, 0]; h.forEach(x => { if (x !== c && x.r !== 7) counts[x.s]++ });
+  play(p, c, counts.indexOf(Math.max(...counts)));
+}
+const pts = h => h.reduce((a, c) => a + (c.r === 7 ? 50 : c.r >= 9 ? 10 : c.r + 1), 0);
+function end(p) {
+  S.mode = 'over'; S.winner = p; S.points = S.hands.reduce((a, h) => a + pts(h), 0);
+  if (!p) { S.wins++; K.best(S.wins); K.sfx('win'); K.burst(W / 2, 300, '#ffd166', 40, 300) } else K.sfx('lose');
+}
+const handPos = () => { const h = S.hands[0], w = 52, step = Math.min(44, (W - 24 - w) / Math.max(1, h.length - 1)), x0 = W / 2 - (w + step * (h.length - 1)) / 2; return h.map((c, i) => ({ c, x: x0 + i * step, y: 470, w, step })) };
+const DECK = { x: 100, y: 230, w: 60, h: 86 };
+K.on('down', (x, y) => {
+  if (S.mode === 'over') { start(); return }
+  if (S.turn !== 0) return;
+  if (S.pick) { for (let s = 0; s < 4; s++) if (K.hit({ x: 40 + s * 72, y: 330, w: 64, h: 64 }, x, y)) { const c = S.pick; S.pick = null; play(0, c, s) } return }
+  if (K.hit(DECK, x, y)) { const c = drawCard(0); if (c && !playable(c)) { S.msg = 'No match — turn passes'; setTimeout(() => S.turn === 0 && next(), 500) } else if (c) S.msg = 'You drew a playable card'; return }
+  const hit = handPos().filter(p => x >= p.x && x <= p.x + Math.max(p.step, 18) + (p === handPos().at(-1) ? p.w : 0) && y >= p.y - 10 && y <= p.y + 76).pop();
+  if (!hit) return;
+  if (!playable(hit.c)) { S.msg = 'That card does not match ' + C.SUITS[S.suit] + ' or ' + C.RANKS[top().r]; K.sfx('bad'); return }
+  if (hit.c.r === 7) { S.pick = hit.c; S.msg = 'Pick the new suit'; return }
+  play(0, hit.c);
+});
+function update(dt) { if (S.mode === 'play' && S.turn !== 0) { S.think -= dt; if (S.think <= 0) cpu() } }
+function draw() {
+  g.drawImage(felt, 0, 0);
+  K.bar('Wins ' + S.wins, 'CRAZY EIGHTS', 'Best ' + K.best(), { bg: 'rgba(0,0,0,.4)' });
+  for (const p of [1, 2]) {
+    const h = S.hands[p], cx = p === 1 ? 90 : 270;
+    h.forEach((c, i) => C.draw(c, cx - 30 + i * Math.min(10, 80 / h.length) - 10, 90, 40, 58, { up: S.mode === 'over', back: '#2b5aa8' }));
+    K.text(`${NAMES[p]} · ${h.length}`, cx, 170, 13, S.turn === p ? '#ffd166' : '#f3d9ea', 'center', 800);
+  }
+  for (let i = 0; i < Math.min(4, S.deck.length); i++) C.draw(null, DECK.x - i, DECK.y - i, DECK.w, DECK.h, { up: false, back: '#2b5aa8' });
+  K.text('Draw ' + S.deck.length, DECK.x + 30, DECK.y + 104, 11, '#f3d9ea');
+  C.draw(top(), 196, 230, 60, 86);
+  K.circle(290, 273, 18, '#fff'); K.text(C.SUITS[S.suit], 290, 281, 22, S.suit === 1 || S.suit === 2 ? '#c8102e' : '#111');
+  K.rr(16, 372, W - 32, 32, 16); g.fillStyle = 'rgba(0,0,0,.35)'; g.fill(); K.text(S.msg, W / 2, 393, 13, '#fff', 'center', 800);
+  for (const p of handPos()) C.draw(p.c, p.x, p.y, p.w, 74, { dim: S.turn === 0 && !playable(p.c) && S.mode === 'play' });
+  K.text('Your cards · ' + S.hands[0].length, W / 2, 575, 12, '#f3d9ea');
+  if (S.pick) { K.rr(30, 320, 300, 84, 16); g.fillStyle = 'rgba(20,8,20,.92)'; g.fill(); for (let s = 0; s < 4; s++) { K.rr(40 + s * 72, 330, 64, 64, 12); g.fillStyle = '#fff'; g.fill(); K.text(C.SUITS[s], 72 + s * 72, 375, 34, s === 1 || s === 2 ? '#c8102e' : '#111') } }
+  if (S.mode === 'over') K.panel(S.winner ? NAMES[S.winner] + ' wins' : 'YOU WIN!', [S.winner ? 'Out of cards first' : 'You went out first', `${S.points} points left in hands`, 'Wins this session: ' + S.wins, 'Tap for a new game'], { accent: S.winner ? '#ff8787' : '#ffd166' });
+}
+start();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

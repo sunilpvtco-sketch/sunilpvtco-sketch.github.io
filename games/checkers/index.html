@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Checkers</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Checkers vs CPU — captures are compulsory, multi-jumps continue, reach the far row to crown a king. */
+const K = Kit({ id: 'checkers', title: 'Checkers', bg: '#3a1f10' });
+const { g, W, H } = K;
+const SQ = 44, BX = (W - SQ * 8) / 2, BY = 120, DEPTH = 5;
+const woodL = K.wood(SQ, SQ, '#f0d9b5', '#b58863', 14, true), woodD = K.wood(SQ, SQ, '#6b3a1c', '#2a1206', 14, true), frame = K.wood(W, H, '#4a2a12', '#1a0c03', 70);
+let S;
+function newGame() {
+  const b = Array(64).fill(0);
+  for (let i = 0; i < 64; i++) if (((i >> 3) + (i & 7)) % 2) { if ((i >> 3) < 3) b[i] = -1; else if ((i >> 3) > 4) b[i] = 1 }
+  S = { b, turn: 1, sel: -1, opts: [], chain: -1, mode: 'play', think: 0, last: null, msg: 'Your move — red goes first' };
+}
+/** Moves for side (1 = you/red, -1 = CPU/black). Pieces: ±1 man, ±2 king. Captures only if any exist. */
+function moves(b, side, only = -1) {
+  const caps = [], steps = [];
+  for (let i = 0; i < 64; i++) {
+    if (only >= 0 && i !== only) continue; const p = b[i]; if (!p || Math.sign(p) !== side) continue;
+    const r = i >> 3, c = i & 7, dirs = Math.abs(p) === 2 ? [-1, 1] : [side === 1 ? -1 : 1];
+    for (const dr of dirs) for (const dc of [-1, 1]) {
+      const r1 = r + dr, c1 = c + dc, r2 = r + 2 * dr, c2 = c + 2 * dc;
+      if (r1 < 0 || r1 > 7 || c1 < 0 || c1 > 7) continue;
+      const m = r1 * 8 + c1;
+      if (!b[m]) steps.push({ f: i, t: m });
+      else if (Math.sign(b[m]) === -side && r2 >= 0 && r2 < 8 && c2 >= 0 && c2 < 8 && !b[r2 * 8 + c2]) caps.push({ f: i, t: r2 * 8 + c2, cap: m });
+    }
+  }
+  return caps.length ? caps : only >= 0 ? [] : steps;
+}
+function apply(b, m) {
+  const n = b.slice(), p = n[m.f]; n[m.f] = 0; n[m.t] = p; if (m.cap != null) n[m.cap] = 0;
+  let crowned = false; if (Math.abs(p) === 1 && ((p === 1 && (m.t >> 3) === 0) || (p === -1 && (m.t >> 3) === 7))) { n[m.t] = p * 2; crowned = true }
+  return { b: n, crowned };
+}
+/** Expands a capture into its full multi-jump sequences. */
+function sequences(b, side) {
+  const out = [];
+  for (const m of moves(b, side)) {
+    if (m.cap == null) { out.push([m]); continue }
+    const walk = (bb, mv, path) => { const r = apply(bb, mv), more = r.crowned ? [] : moves(r.b, side, mv.t).filter(x => x.cap != null); if (!more.length) out.push([...path, mv]); else more.forEach(x => walk(r.b, x, [...path, mv])) };
+    walk(b, m, []);
+  }
+  return out;
+}
+const play = (b, seq) => seq.reduce((bb, m) => apply(bb, m).b, b);
+const score = b => b.reduce((a, p, i) => a + (p ? Math.sign(p) * (Math.abs(p) === 2 ? 175 : 100 + (p === 1 ? 7 - (i >> 3) : (i >> 3)) * 4) : 0), 0);
+function minimax(b, d, side, a, bt) {
+  const seqs = sequences(b, side); if (!seqs.length) return side === 1 ? -99999 : 99999; if (!d) return score(b);
+  if (side === -1) { let v = Infinity; for (const s of seqs) { v = Math.min(v, minimax(play(b, s), d - 1, 1, a, bt)); bt = Math.min(bt, v); if (a >= bt) break } return v }
+  let v = -Infinity; for (const s of seqs) { v = Math.max(v, minimax(play(b, s), d - 1, -1, a, bt)); a = Math.max(a, v); if (a >= bt) break } return v;
+}
+function cpu() {
+  const seqs = K.shuffle(sequences(S.b, -1)); if (!seqs.length) return end(1);
+  let best = seqs[0], bv = Infinity;
+  for (const s of seqs) { const v = minimax(play(S.b, s), DEPTH, 1, -Infinity, Infinity); if (v < bv) { bv = v; best = s } }
+  S.b = play(S.b, best); S.last = best; K.sfx(best[0].cap != null ? 'hit' : 'click');
+  if (best.length > 1) K.float(best.length + '× jump!', W / 2, 100, '#ff8787');
+  S.turn = 1; if (!sequences(S.b, 1).length) return end(-1);
+  S.msg = moves(S.b, 1)[0]?.cap != null ? 'You must capture!' : 'Your move';
+}
+function end(w) { S.mode = 'over'; S.winner = w; if (w === 1) { K.best(K.best() + 1); K.sfx('win') } else K.sfx('lose') }
+const sqAt = (x, y) => { const c = Math.floor((x - BX) / SQ), r = Math.floor((y - BY) / SQ); return c >= 0 && c < 8 && r >= 0 && r < 8 ? r * 8 + c : -1 };
+K.on('down', (x, y) => {
+  if (S.mode === 'over') { newGame(); return }
+  if (y > 560) { newGame(); return }
+  if (S.turn !== 1) return;
+  const sq = sqAt(x, y); if (sq < 0) return;
+  const mv = S.opts.find(m => m.t === sq);
+  if (mv) {
+    const r = apply(S.b, mv); S.b = r.b; K.sfx(mv.cap != null ? 'hit' : 'click');
+    const more = mv.cap != null && !r.crowned ? moves(S.b, 1, mv.t).filter(m => m.cap != null) : [];
+    if (more.length) { S.chain = mv.t; S.sel = mv.t; S.opts = more; S.msg = 'Keep jumping!'; return }
+    S.chain = -1; S.sel = -1; S.opts = []; S.turn = -1; S.think = .5; S.msg = 'CPU is thinking…';
+    if (!sequences(S.b, -1).length) end(1); return;
+  }
+  if (S.chain >= 0) return;
+  if (S.b[sq] > 0) { const all = moves(S.b, 1); S.sel = sq; S.opts = all.filter(m => m.f === sq); if (!S.opts.length && all[0]?.cap != null) S.msg = 'A capture is available — you must take it'; K.sfx('tap') }
+});
+function update(dt) { if (S.mode === 'play' && S.turn === -1) { S.think -= dt; if (S.think <= 0) cpu() } }
+function piece(x, y, p) {
+  const red = p > 0, r = SQ * .38;
+  g.fillStyle = 'rgba(0,0,0,.4)'; g.beginPath(); g.ellipse(x + 2, y + 5, r, r * .9, 0, 0, 7); g.fill();
+  const gr = g.createRadialGradient(x - r * .4, y - r * .4, 2, x, y, r); gr.addColorStop(0, red ? '#ff6b6b' : '#5c5f66'); gr.addColorStop(1, red ? '#a61e1e' : '#141517');
+  K.circle(x, y, r, gr); g.strokeStyle = red ? 'rgba(255,200,200,.5)' : 'rgba(255,255,255,.2)'; g.lineWidth = 2; for (const k of [.72, .45]) { g.beginPath(); g.arc(x, y, r * k, 0, 7); g.stroke() }
+  if (Math.abs(p) === 2) K.text('♛', x, y + 7, 20, '#ffd166', 'center', 900, '"Segoe UI Symbol",serif');
+}
+function draw() {
+  g.drawImage(frame, 0, 0);
+  const red = S.b.filter(p => p > 0).length, blk = S.b.filter(p => p < 0).length;
+  K.bar('Red ' + red, 'CHECKERS', 'Black ' + blk + ' · Wins ' + K.best(), { bg: 'rgba(0,0,0,.45)' });
+  K.rr(BX - 10, BY - 10, SQ * 8 + 20, SQ * 8 + 20, 8); g.fillStyle = '#1f0f04'; g.fill();
+  for (let i = 0; i < 64; i++) {
+    const x = BX + (i & 7) * SQ, y = BY + (i >> 3) * SQ; g.drawImage(((i >> 3) + (i & 7)) % 2 ? woodD : woodL, x, y);
+    if (S.last && S.last.some(m => m.f === i || m.t === i)) { g.fillStyle = 'rgba(255,214,90,.25)'; g.fillRect(x, y, SQ, SQ) }
+    if (S.sel === i) { g.fillStyle = 'rgba(90,200,120,.45)'; g.fillRect(x, y, SQ, SQ) }
+    if (S.b[i]) piece(x + SQ / 2, y + SQ / 2, S.b[i]);
+    if (S.opts.some(m => m.t === i)) K.circle(x + SQ / 2, y + SQ / 2, 8, 'rgba(120,230,140,.8)');
+  }
+  K.rr(20, 72, W - 40, 32, 16); g.fillStyle = 'rgba(0,0,0,.4)'; g.fill(); K.text(S.msg, W / 2, 93, 14, '#fff', 'center', 800);
+  K.text('Tap a red piece, then a green dot. Jumps are compulsory.', W / 2, 520, 12, '#f1e3c4', 'center', 600);
+  K.button({ x: 100, y: 566, w: 160, h: 44 }, 'New game', { col: '#2b8a3e' });
+  if (S.mode === 'over') K.panel(S.winner === 1 ? 'YOU WIN!' : 'CPU WINS', [S.winner === 1 ? 'Black has no moves left' : 'Red has no moves left', 'Wins vs CPU: ' + K.best(), 'Tap for a new game'], { accent: S.winner === 1 ? '#ffd166' : '#ff8787' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

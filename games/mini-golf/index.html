@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mini Golf</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Mini Golf — 9 holes. Pull back from the ball and release to putt. Walls bounce, sand slows, water costs a stroke. */
+const K = Kit({ id: 'mini-golf', title: 'Mini Golf', bg: '#2b8a3e', lowBest: true });
+const { g, W, H } = K;
+const BR = 7, CUP = 11;
+/* Each hole: par, start, cup, walls [x,y,w,h], sand and water rects. Course area 20..340 × 80..600. */
+const HOLES = [
+  { par: 2, s: [180, 540], c: [180, 140], walls: [], sand: [], water: [] },
+  { par: 3, s: [80, 540], c: [280, 140], walls: [[20, 320, 220, 18]], sand: [[240, 200, 80, 60]], water: [] },
+  { par: 3, s: [180, 560], c: [180, 120], walls: [[110, 330, 140, 18]], sand: [], water: [[40, 220, 80, 70], [240, 220, 80, 70]] },
+  { par: 3, s: [60, 560], c: [300, 560], walls: [[150, 200, 18, 400]], sand: [[200, 380, 120, 60]], water: [] },
+  { par: 4, s: [180, 570], c: [180, 110], walls: [[20, 440, 220, 16], [120, 300, 220, 16], [20, 180, 220, 16]], sand: [], water: [] },
+  { par: 3, s: [60, 120], c: [300, 560], walls: [[100, 250, 160, 16], [100, 400, 160, 16]], sand: [[240, 300, 80, 80]], water: [[40, 300, 70, 80]] },
+  { par: 4, s: [180, 570], c: [70, 120], walls: [[130, 120, 16, 360], [210, 220, 16, 380]], sand: [], water: [[240, 120, 90, 80]] },
+  { par: 3, s: [180, 570], c: [180, 300], walls: [[110, 230, 140, 14], [110, 370, 140, 14], [110, 230, 14, 70], [236, 314, 14, 70]], sand: [], water: [] },
+  { par: 4, s: [60, 570], c: [300, 110], walls: [[20, 470, 230, 16], [110, 340, 230, 16], [20, 210, 230, 16]], sand: [[260, 240, 70, 60]], water: [[30, 380, 70, 70]] }
+];
+const turf = K.grass(W, H, '#40c057'), sandT = K.noise(64, 64, '#f2d492', 20), waterT = K.noise(64, 64, '#339af0', 16), wood = K.wood(W, 40, '#a0662e', '#5c3a14', 14);
+let S;
+function newGame() { S = { hole: 0, strokes: [], mode: 'title' }; load() }
+function load() { const h = HOLES[S.hole]; S.ball = { x: h.s[0], y: h.s[1], vx: 0, vy: 0 }; S.last = { x: h.s[0], y: h.s[1] }; S.n = 0; S.aim = null; S.sunk = 0 }
+const inR = (x, y, [rx, ry, rw, rh], pad = 0) => x > rx - pad && x < rx + rw + pad && y > ry - pad && y < ry + rh + pad;
+K.on('down', (x, y) => { if (S.mode === 'title') { S.mode = 'play'; return } if (S.mode === 'over') return newGame(); const b = S.ball; if (!b.vx && !b.vy && !S.sunk && K.dist(x, y, b.x, b.y) < 60) S.aim = { x, y } });
+K.on('move', (x, y, d) => { if (S.aim && d) { S.aim.x = x; S.aim.y = y } });
+K.on('up', () => { const a = S.aim; S.aim = null; if (!a) return; const b = S.ball, dx = b.x - a.x, dy = b.y - a.y, p = Math.min(130, Math.hypot(dx, dy)); if (p < 8) return; const k = p / 130 * 620 / Math.hypot(dx, dy); b.vx = dx * k; b.vy = dy * k; S.last = { x: b.x, y: b.y }; S.n++; K.sfx('tap') });
+function update(dt) {
+  if (S.mode !== 'play') return; const h = HOLES[S.hole], b = S.ball;
+  if (S.sunk) { S.sunk -= dt; if (S.sunk <= 0) { S.strokes.push(S.n); S.hole++; if (S.hole >= HOLES.length) { S.mode = 'over'; S.total = S.strokes.reduce((a, c) => a + c, 0); K.best(S.total); K.sfx('win') } else load() } return }
+  const steps = 4;
+  for (let k = 0; k < steps; k++) {
+    const d = dt / steps; b.x += b.vx * d; b.y += b.vy * d;
+    const fr = h.sand.some(r => inR(b.x, b.y, r)) ? 3.2 : .9; const sp = Math.hypot(b.vx, b.vy);
+    if (sp) { const ns = Math.max(0, sp - (fr * sp * .9 + 40) * d); b.vx *= ns / sp; b.vy *= ns / sp }
+    if (b.x < 20 + BR || b.x > 340 - BR) { b.vx *= -.8; b.x = K.clamp(b.x, 20 + BR, 340 - BR); K.sfx('click') }
+    if (b.y < 80 + BR || b.y > 600 - BR) { b.vy *= -.8; b.y = K.clamp(b.y, 80 + BR, 600 - BR); K.sfx('click') }
+    for (const [wx, wy, ww, wh] of h.walls) if (inR(b.x, b.y, [wx, wy, ww, wh], BR)) {
+      const ox = Math.min(b.x + BR - wx, wx + ww - (b.x - BR)), oy = Math.min(b.y + BR - wy, wy + wh - (b.y - BR));
+      if (ox < oy) { b.vx *= -.8; b.x += b.x < wx + ww / 2 ? -ox : ox } else { b.vy *= -.8; b.y += b.y < wy + wh / 2 ? -oy : oy } K.sfx('click');
+    }
+  }
+  const dc = K.dist(b.x, b.y, h.c[0], h.c[1]), sp = Math.hypot(b.vx, b.vy);
+  if (dc < CUP && sp < 420) { S.sunk = 1.2; b.vx = b.vy = 0; b.x = h.c[0]; b.y = h.c[1]; const diff = S.n - h.par; K.float(S.n === 1 ? 'HOLE IN ONE!' : ['Eagle!', 'Birdie!', 'Par', 'Bogey', 'Double bogey'][K.clamp(diff + 2, 0, 4)], W / 2, 300, diff <= -1 ? '#ffd43b' : '#fff', 28); K.sfx(diff <= 0 ? 'win' : 'coin'); return }
+  else if (dc < CUP * 1.6 && sp < 200) { b.vx += (h.c[0] - b.x) * 4 * dt; b.vy += (h.c[1] - b.y) * 4 * dt }
+  if (h.water.some(r => inR(b.x, b.y, r))) { S.n++; K.float('Splash! +1', b.x, b.y, '#74c0fc'); K.sfx('bad'); b.x = S.last.x; b.y = S.last.y; b.vx = b.vy = 0 }
+  if (sp < 6) { b.vx = b.vy = 0 }
+}
+function draw() {
+  g.fillStyle = '#2b8a3e'; g.fillRect(0, 0, W, H);
+  const h = HOLES[S.hole] || HOLES[8];
+  g.drawImage(turf, 0, 0, W, H); g.strokeStyle = 'rgba(255,255,255,.06)'; g.lineWidth = 18; for (let y = 90; y < 600; y += 40) { g.beginPath(); g.moveTo(20, y); g.lineTo(340, y); g.stroke() }
+  for (const [x, y, w, hh] of h.sand) { g.save(); K.rr(x, y, w, hh, 18); g.clip(); g.drawImage(sandT, x, y, w, hh); g.restore() }
+  for (const [x, y, w, hh] of h.water) { g.save(); K.rr(x, y, w, hh, 18); g.clip(); g.drawImage(waterT, x, y, w, hh); g.strokeStyle = 'rgba(255,255,255,.4)'; for (let k = 0; k < 4; k++) { g.beginPath(); g.arc(x + w / 2 + Math.sin(K.t + k) * w * .3, y + hh * (k + 1) / 5, 8, .3, Math.PI - .3); g.stroke() } g.restore() }
+  const rail = (x, y, w, hh) => { K.shadow(6, 3); g.drawImage(wood, 0, 0, Math.max(1, w), Math.max(1, Math.min(40, hh)), x, y, w, hh); K.noShadow(); g.strokeStyle = 'rgba(0,0,0,.35)'; g.strokeRect(x + .5, y + .5, w - 1, hh - 1) };
+  rail(8, 68, 344, 12); rail(8, 600, 344, 12); rail(8, 68, 12, 544); rail(340, 68, 12, 544);
+  for (const r of h.walls) rail(...r);
+  K.circle(h.c[0], h.c[1], CUP, '#111'); K.circle(h.c[0], h.c[1] + 2, CUP - 3, '#2b2b2b');
+  g.fillStyle = '#ced4da'; g.fillRect(h.c[0] - 1, h.c[1] - 52, 2.5, 52); g.fillStyle = '#e03131'; g.beginPath(); g.moveTo(h.c[0] + 1, h.c[1] - 52); g.lineTo(h.c[0] + 26, h.c[1] - 44 + Math.sin(K.t * 4) * 2); g.lineTo(h.c[0] + 1, h.c[1] - 36); g.fill();
+  const b = S.ball;
+  if (S.aim) { const dx = b.x - S.aim.x, dy = b.y - S.aim.y, p = Math.min(130, Math.hypot(dx, dy)), u = Math.hypot(dx, dy) || 1; g.strokeStyle = `hsl(${120 - p}, 90%, 55%)`; g.lineWidth = 4; g.setLineDash([8, 6]); g.beginPath(); g.moveTo(b.x, b.y); g.lineTo(b.x + dx / u * p * 1.4, b.y + dy / u * p * 1.4); g.stroke(); g.setLineDash([]) }
+  if (S.sunk <= 0 || !S.sunk) { g.fillStyle = 'rgba(0,0,0,.3)'; g.beginPath(); g.ellipse(b.x + 2, b.y + 3, BR, BR * .7, 0, 0, 7); g.fill(); K.circle(b.x, b.y, BR, '#fff'); K.circle(b.x - 2, b.y - 2, 2, '#dee2e6') }
+  const total = S.strokes.reduce((a, c) => a + c, 0), par = HOLES.slice(0, S.hole).reduce((a, c) => a + c.par, 0);
+  K.bar(`Hole ${Math.min(9, S.hole + 1)}/9 · Par ${h.par}`, `Strokes ${S.n}`, `Total ${total} (${total - par >= 0 ? '+' : ''}${total - par})`, { bg: 'rgba(0,0,0,.5)', h: 56 });
+  K.text('Pull back from the ball and let go', W / 2, 632, 12, '#ebfbee', 'center', 700);
+  if (S.mode === 'title') K.panel('MINI GOLF', ['9 holes of crazy golf', 'Pull back and release to putt', 'Sand slows · water costs a stroke', 'Tap to tee off']);
+  if (S.mode === 'over') K.panel('ROUND COMPLETE', [`${S.total} strokes (par ${HOLES.reduce((a, c) => a + c.par, 0)})`, 'Best round ' + K.best(), 'Tap to play again']);
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

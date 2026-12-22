@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FreeCell</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* FreeCell — every card face up; use the four free cells to build A→K foundations by suit. */
+const K = Kit({ id: 'freecell', title: 'FreeCell', bg: '#102a43', lowBest: true });
+const { g, W, H } = K, C = K.cards;
+const CW = 42, CH = 60, X0 = 4, GAP = 2.3, TOP = 140, STEP = 19;
+const felt = K.felt(W, H, '#1c4e80');
+let S;
+const red = c => c.s === 1 || c.s === 2;
+function deal() {
+  const d = C.deck(0), cols = [[], [], [], [], [], [], [], []]; d.forEach((c, i) => cols[i % 8].push(c));
+  S = { mode: 'play', cols, cells: [null, null, null, null], found: [[], [], [], []], moves: 0, t: 0, undo: [], drag: null };
+}
+const cx = i => X0 + i * (CW + GAP);
+const snap = () => JSON.stringify({ cols: S.cols, cells: S.cells, found: S.found });
+const canFound = c => { const f = S.found[c.s]; return f.length === c.r };
+const canCol = (c, col) => !col.length || (red(col[col.length - 1]) !== red(c) && col[col.length - 1].r === c.r + 1);
+const isRun = (col, k) => { for (let i = k; i < col.length - 1; i++) if (red(col[i]) === red(col[i + 1]) || col[i].r !== col[i + 1].r + 1) return false; return true };
+const maxMove = toEmpty => (S.cells.filter(c => !c).length + 1) * 2 ** (S.cols.filter(c => !c.length).length - (toEmpty ? 1 : 0));
+function take(src) { return src.kind === 'cell' ? [S.cells[src.i]] : S.cols[src.i].slice(src.k) }
+function remove(src) { if (src.kind === 'cell') S.cells[src.i] = null; else S.cols[src.i].splice(src.k) }
+function place(src, dst) {
+  const cards = take(src); S.undo.push(snap()); remove(src);
+  if (dst.kind === 'found') S.found[cards[0].s].push(cards[0]); else if (dst.kind === 'cell') S.cells[dst.i] = cards[0]; else S.cols[dst.i].push(...cards);
+  S.moves++; K.sfx('card'); autoplay(); if (S.found.every(f => f.length === 13)) { S.mode = 'won'; K.best(S.moves); K.sfx('win'); K.burst(W / 2, 300, '#ffd166', 50, 300) }
+}
+/** Safely move low cards (aces and twos, or cards whose opposite colours are already up) to the foundations. */
+function autoplay() {
+  let moved = true;
+  while (moved) {
+    moved = false;
+    const minOpp = s => Math.min(...S.found.filter((f, i) => (i === 1 || i === 2) !== (s === 1 || s === 2)).map(f => f.length));
+    const srcs = [...S.cells.map((c, i) => c && { kind: 'cell', i, c }), ...S.cols.map((col, i) => col.length && { kind: 'col', i, k: col.length - 1, c: col[col.length - 1] })].filter(Boolean);
+    for (const s of srcs) if (canFound(s.c) && (s.c.r <= 1 || s.c.r <= minOpp(s.c.s) + 1)) { remove(s); S.found[s.c.s].push(s.c); moved = true; break }
+  }
+}
+function legal(src, dst) {
+  const cards = take(src);
+  if (dst.kind === 'found') return cards.length === 1 && canFound(cards[0]);
+  if (dst.kind === 'cell') return cards.length === 1 && !S.cells[dst.i];
+  const col = S.cols[dst.i]; return canCol(cards[0], col) && cards.length <= maxMove(!col.length);
+}
+function smart(src) {
+  if (legal(src, { kind: 'found' })) return { kind: 'found' };
+  for (let i = 0; i < 8; i++) if (!(src.kind === 'col' && src.i === i) && S.cols[i].length && legal(src, { kind: 'col', i })) return { kind: 'col', i };
+  for (let i = 0; i < 8; i++) if (!(src.kind === 'col' && src.i === i) && !S.cols[i].length && legal(src, { kind: 'col', i })) return { kind: 'col', i };
+  const c = S.cells.indexOf(null); if (c >= 0 && take(src).length === 1 && src.kind !== 'cell') return { kind: 'cell', i: c };
+  return null;
+}
+function hitSrc(x, y) {
+  if (y >= 70 && y <= 70 + CH) { const i = Math.floor((x - X0) / (CW + GAP)); if (i >= 0 && i < 4 && S.cells[i]) return { kind: 'cell', i } }
+  const i = Math.floor((x - X0) / (CW + GAP)); if (i < 0 || i > 7) return null;
+  const col = S.cols[i]; for (let k = col.length - 1; k >= 0; k--) if (y >= TOP + k * STEP && y <= TOP + k * STEP + CH && isRun(col, k)) return { kind: 'col', i, k };
+  return null;
+}
+function hitDst(x, y) {
+  const i = Math.floor((x - X0) / (CW + GAP));
+  if (y < 70 + CH + 10) return i < 4 ? { kind: 'cell', i } : { kind: 'found' };
+  return i >= 0 && i < 8 ? { kind: 'col', i } : null;
+}
+K.on('down', (x, y) => {
+  if (S.mode === 'won') { deal(); return }
+  if (y > 600) { if (x < 180) deal(); else { const u = S.undo.pop(); if (u) Object.assign(S, JSON.parse(u)) } return }
+  const s = hitSrc(x, y); if (s) S.drag = { src: s, x, y, mx: x, my: y, moved: false };
+});
+K.on('move', (x, y, down) => { if (S.drag && down) { S.drag.mx = x; S.drag.my = y; if (K.dist(x, y, S.drag.x, S.drag.y) > 6) S.drag.moved = true } });
+K.on('up', (x, y) => {
+  const d = S.drag; if (!d) return; S.drag = null;
+  const dst = d.moved ? hitDst(x, y) : smart(d.src);
+  if (dst && legal(d.src, dst) && !(dst.kind === d.src.kind && dst.i === d.src.i)) place(d.src, dst); else if (!d.moved) K.sfx('bad');
+});
+K.on('key', k => { if (k === 'z') { const u = S.undo.pop(); if (u) Object.assign(S, JSON.parse(u)) } });
+function slot(x, y, label) { K.rr(x, y, CW, CH, 5); g.fillStyle = 'rgba(0,0,0,.2)'; g.fill(); g.strokeStyle = 'rgba(255,255,255,.25)'; g.stroke(); if (label) K.text(label, x + CW / 2, y + CH / 2 + 7, 20, 'rgba(255,255,255,.3)', 'center', 400, 'Georgia,serif') }
+function draw() {
+  g.drawImage(felt, 0, 0);
+  const t = Math.floor(S.t); K.bar(`Moves ${S.moves}`, 'FREECELL', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} · Best ${K.best() || '—'}`, { bg: 'rgba(0,0,0,.4)' });
+  K.text('Free cells', 2 * (CW + GAP), 64, 10, '#bcd4f0'); K.text('Foundations', 6 * (CW + GAP), 64, 10, '#bcd4f0');
+  const d = S.drag && S.drag.moved ? S.drag : null;
+  for (let i = 0; i < 4; i++) { slot(cx(i), 70); if (S.cells[i] && !(d && d.src.kind === 'cell' && d.src.i === i)) C.draw(S.cells[i], cx(i), 70, CW, CH) }
+  for (let s = 0; s < 4; s++) { const f = S.found[s]; f.length ? C.draw(f[f.length - 1], cx(4 + s), 70, CW, CH) : slot(cx(4 + s), 70, C.SUITS[s]) }
+  S.cols.forEach((col, i) => { if (!col.length) slot(cx(i), TOP); col.forEach((c, k) => { if (d && d.src.kind === 'col' && d.src.i === i && k >= d.src.k) return; C.draw(c, cx(i), TOP + k * STEP, CW, CH) }) });
+  if (d) take(d.src).forEach((c, k) => C.draw(c, d.mx - CW / 2, d.my - 20 + k * STEP, CW, CH));
+  K.button({ x: 8, y: 604, w: 166, h: 30 }, 'New deal', { col: '#2b8a3e', size: 12, r: 10 });
+  K.button({ x: 186, y: 604, w: 166, h: 30 }, 'Undo', { col: '#495057', size: 12, r: 10, disabled: !S.undo.length });
+  if (S.mode === 'won') K.panel('SOLVED!', [`${S.moves} moves`, 'Fewest moves: ' + K.best(), 'Tap to deal again']);
+}
+deal();
+K.expose(() => S);
+K.run(dt => { if (S.mode === 'play') S.t += dt }, draw);
+}
+</script>
+</body>
+</html>

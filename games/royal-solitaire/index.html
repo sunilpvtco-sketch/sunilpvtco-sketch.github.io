@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Royal Solitaire</title>
+<style>
+html,body{margin:0;height:100%;background:#0b3d24;overflow:hidden;touch-action:none;user-select:none}
+canvas{display:block;margin:auto;width:min(100vw,56.25vh);height:min(100vh,177.78vw)}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Royal Solitaire card game"></canvas>
+<script src="../_kit/compat.js"></script>
+<script>
+{
+/** Klondike solitaire, draw one. Layout and scoring knobs. */
+const CFG = { cw: 46, ch: 66, gap: 4, faceDownStep: 11, faceUpStep: 19, scoreFoundation: 10, scoreReveal: 5, scoreWasteToTab: 5 };
+const W = 360, H = 640, TOPY = 78, TABY = 168, X0 = 7;
+const SUITS = ['♠', '♥', '♦', '♣'], RED = s => s === 1 || s === 2, RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const dpr = Math.min(2, devicePixelRatio || 1); cv.width = W * dpr; cv.height = H * dpr; g.scale(dpr, dpr);
+let best = 0; try { best = +localStorage.getItem('royalSolitaireBest') || 0 } catch (e) {}
+
+/* ---------- textures ---------- */
+function noise(w, h, base, amt) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d');
+  x.fillStyle = base; x.fillRect(0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h), p = d.data;
+  for (let i = 0; i < p.length; i += 4) { const n = (Math.random() - .5) * amt; p[i] += n; p[i + 1] += n; p[i + 2] += n }
+  x.putImageData(d, 0, 0); return c;
+}
+const felt = (() => {
+  const c = noise(W, H, '#13653a', 22), x = c.getContext('2d');
+  for (let i = 0; i < 2500; i++) { x.strokeStyle = `rgba(255,255,255,${Math.random() * .04})`; x.beginPath(); const a = Math.random() * W, b = Math.random() * H; x.moveTo(a, b); x.lineTo(a + Math.random() * 3 - 1.5, b + Math.random() * 3 - 1.5); x.stroke() }
+  const v = x.createRadialGradient(W / 2, H * .45, 80, W / 2, H / 2, 460); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.55)');
+  x.fillStyle = v; x.fillRect(0, 0, W, H); return c;
+})();
+const paper = noise(CFG.cw, CFG.ch, '#fbf8f0', 10);
+const back = (() => {
+  const c = document.createElement('canvas'); c.width = CFG.cw; c.height = CFG.ch; const x = c.getContext('2d');
+  x.fillStyle = '#8e1b2c'; x.fillRect(0, 0, c.width, c.height);
+  x.strokeStyle = 'rgba(255,215,140,.35)'; x.lineWidth = 1;
+  for (let i = -70; i < 70; i += 6) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + 66, 66); x.stroke(); x.beginPath(); x.moveTo(i + 66, 0); x.lineTo(i, 66); x.stroke() }
+  x.strokeStyle = '#f2d38a'; x.lineWidth = 2; x.strokeRect(4, 4, c.width - 8, c.height - 8);
+  x.fillStyle = '#f2d38a'; x.font = '700 16px Georgia,serif'; x.textAlign = 'center'; x.fillText('♛', c.width / 2, c.height / 2 + 6);
+  return c;
+})();
+
+/* ---------- game state ---------- */
+let S = { mode: 'play' };
+const colX = i => X0 + i * (CFG.cw + CFG.gap);
+function deal() {
+  const deck = [];
+  for (let s = 0; s < 4; s++) for (let r = 0; r < 13; r++) deck.push({ s, r, up: false });
+  for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]] }
+  const tab = [...Array(7)].map((_, i) => deck.splice(0, i + 1));
+  tab.forEach(p => p[p.length - 1].up = true);
+  S = { mode: 'play', stock: deck, waste: [], found: [[], [], [], []], tab, moves: 0, score: 0, t: 0, undo: [], drag: null, anim: [], won: 0, bounce: [] };
+}
+const snapshot = () => JSON.stringify({ stock: S.stock, waste: S.waste, found: S.found, tab: S.tab, score: S.score });
+function pushUndo() { S.undo.push(snapshot()); if (S.undo.length > 60) S.undo.shift() }
+function undo() { const u = S.undo.pop(); if (!u) return; Object.assign(S, JSON.parse(u)); S.moves++ }
+
+function canFound(card, f) { const top = f[f.length - 1]; return top ? top.s === card.s && card.r === top.r + 1 : card.r === 0 }
+function canTab(card, p) { const top = p[p.length - 1]; return top ? top.up && RED(top.s) !== RED(card.s) && card.r === top.r - 1 : card.r === 12 }
+function reveal() { for (const p of S.tab) { const t = p[p.length - 1]; if (t && !t.up) { t.up = true; S.score += CFG.scoreReveal } } }
+function after() { S.moves++; reveal(); if (S.found.every(f => f.length === 13)) win() }
+function win() {
+  S.mode = 'won'; S.score += Math.max(0, 700 - Math.floor(S.t) * 2);
+  best = Math.max(best, S.score); try { localStorage.setItem('royalSolitaireBest', best) } catch (e) {}
+  S.bounce = S.found.flatMap((f, i) => f.map((c, k) => ({ c, x: colX(3 + i), y: TOPY, vx: -(1 + Math.random() * 3) * 60, vy: -Math.random() * 200, delay: (12 - k) * .25 + i * .06 })));
+}
+function draw1() {
+  pushUndo();
+  if (!S.stock.length) { S.stock = S.waste.reverse().map(c => ({ ...c, up: false })); S.waste = []; S.score = Math.max(0, S.score - 20) }
+  else { const c = S.stock.pop(); c.up = true; S.waste.push(c) }
+  S.moves++;
+}
+/** Where can this card go? Foundation first, then a tableau column. */
+function autoTarget(cards, src) {
+  if (cards.length === 1) { const i = S.found.findIndex(f => canFound(cards[0], f)); if (i >= 0) return { kind: 'found', i } }
+  for (let i = 0; i < 7; i++) {
+    if (src.kind === 'tab' && src.i === i) continue;
+    if (cards[0].r === 12 && !S.tab[i].length && src.kind === 'tab' && src.k === 0) continue; // king already at the bottom
+    if (canTab(cards[0], S.tab[i])) return { kind: 'tab', i };
+  }
+  return null;
+}
+function take(src) {
+  if (src.kind === 'waste') return [S.waste[S.waste.length - 1]];
+  if (src.kind === 'found') return [S.found[src.i][S.found[src.i].length - 1]];
+  return S.tab[src.i].slice(src.k);
+}
+function remove(src) {
+  if (src.kind === 'waste') S.waste.pop();
+  else if (src.kind === 'found') { S.found[src.i].pop(); S.score = Math.max(0, S.score - CFG.scoreFoundation) }
+  else S.tab[src.i].splice(src.k);
+}
+function place(cards, dst, src) {
+  pushUndo(); remove(src);
+  if (dst.kind === 'found') { S.found[dst.i].push(cards[0]); S.score += CFG.scoreFoundation }
+  else { S.tab[dst.i].push(...cards); if (src.kind === 'waste') S.score += CFG.scoreWasteToTab }
+  after();
+}
+function autoFinish() {
+  let moved = true;
+  while (moved) {
+    moved = false;
+    const srcs = [{ kind: 'waste' }, ...S.tab.map((p, i) => ({ kind: 'tab', i, k: p.length - 1 }))];
+    for (const src of srcs) {
+      const c = src.kind === 'waste' ? S.waste[S.waste.length - 1] : S.tab[src.i][src.k];
+      if (!c || !c.up) continue;
+      const i = S.found.findIndex(f => canFound(c, f));
+      if (i >= 0) { place([c], { kind: 'found', i }, src); moved = true; break }
+    }
+    if (S.mode !== 'play') return;
+  }
+}
+const allUp = () => !S.stock.length && !S.waste.length && S.tab.every(p => p.every(c => c.up));
+
+/* ---------- hit testing ---------- */
+function tabY(p, k) { let y = TABY; for (let i = 0; i < k; i++) y += p[i].up ? CFG.faceUpStep : CFG.faceDownStep; return y }
+function hit(x, y) {
+  if (y >= TOPY && y <= TOPY + CFG.ch) {
+    if (x >= colX(0) && x <= colX(0) + CFG.cw) return { kind: 'stock' };
+    if (x >= colX(1) && x <= colX(1) + CFG.cw + 16 && S.waste.length) return { kind: 'waste' };
+    for (let i = 0; i < 4; i++) if (x >= colX(3 + i) && x <= colX(3 + i) + CFG.cw && S.found[i].length) return { kind: 'found', i };
+  }
+  for (let i = 0; i < 7; i++) {
+    if (x < colX(i) || x > colX(i) + CFG.cw) continue;
+    const p = S.tab[i];
+    for (let k = p.length - 1; k >= 0; k--) { const cy = tabY(p, k); if (y >= cy && y <= cy + CFG.ch && p[k].up) return { kind: 'tab', i, k } }
+  }
+  return null;
+}
+function dropTarget(x, y) {
+  if (y < TOPY + CFG.ch + 10) { for (let i = 0; i < 4; i++) if (Math.abs(x - colX(3 + i) - CFG.cw / 2) < CFG.cw * .75) return { kind: 'found', i } }
+  for (let i = 0; i < 7; i++) if (Math.abs(x - colX(i) - CFG.cw / 2) < (CFG.cw + CFG.gap) / 2) return { kind: 'tab', i };
+  return null;
+}
+
+/* ---------- input ---------- */
+const BTNS = [{ id: 'new', x: 12, label: 'New deal' }, { id: 'undo', x: 128, label: 'Undo' }, { id: 'auto', x: 244, label: 'Auto finish' }];
+function pos(e) { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height } }
+cv.addEventListener('pointerdown', e => {
+  const p = pos(e);
+  if (S.mode === 'won') { deal(); return }
+  if (p.y > 594) { const b = BTNS.find(b => p.x >= b.x && p.x <= b.x + 104); if (!b) return; if (b.id === 'new') deal(); else if (b.id === 'undo') undo(); else autoFinish(); return }
+  const h = hit(p.x, p.y); if (!h) return;
+  if (h.kind === 'stock') { draw1(); return }
+  const cards = take(h), first = h.kind === 'tab' ? tabY(S.tab[h.i], h.k) : TOPY, fx = h.kind === 'waste' ? colX(1) : h.kind === 'found' ? colX(3 + h.i) : colX(h.i);
+  S.drag = { src: h, cards, ox: p.x - fx, oy: p.y - first, x: fx, y: first, sx: p.x, sy: p.y, moved: false };
+});
+cv.addEventListener('pointermove', e => {
+  if (!S.drag) return; const p = pos(e), d = S.drag;
+  if (Math.hypot(p.x - d.sx, p.y - d.sy) > 6) d.moved = true;
+  d.x = p.x - d.ox; d.y = p.y - d.oy;
+});
+addEventListener('pointerup', e => {
+  const d = S.drag; if (!d) return; S.drag = null;
+  if (!d.moved) { const t = autoTarget(d.cards, d.src); if (t) place(d.cards, t, d.src); return }
+  const t = dropTarget(d.x + CFG.cw / 2, d.y + 20);
+  if (!t || (t.kind === d.src.kind && t.i === d.src.i)) return;
+  if (t.kind === 'found' ? d.cards.length === 1 && canFound(d.cards[0], S.found[t.i]) : canTab(d.cards[0], S.tab[t.i])) place(d.cards, t, d.src);
+});
+addEventListener('keydown', e => { if (e.key === 'z' && (e.ctrlKey || e.metaKey)) undo(); if (e.key === 'n') deal(); if (e.key === ' ') draw1() });
+
+/* ---------- drawing ---------- */
+function rr(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r) }
+function pip(s, x, y, size) { g.font = `${size}px Georgia,"Segoe UI Symbol",serif`; g.fillText(SUITS[s], x, y) }
+function card(c, x, y) {
+  g.save();
+  g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 4; g.shadowOffsetY = 2;
+  rr(x, y, CFG.cw, CFG.ch, 5); g.fillStyle = '#fff'; g.fill(); g.shadowColor = 'transparent';
+  g.clip();
+  if (!c.up) { g.drawImage(back, x, y); g.restore(); rr(x + .5, y + .5, CFG.cw - 1, CFG.ch - 1, 5); g.strokeStyle = 'rgba(0,0,0,.35)'; g.stroke(); return }
+  g.drawImage(paper, x, y); g.restore();
+  rr(x + .5, y + .5, CFG.cw - 1, CFG.ch - 1, 5); g.strokeStyle = 'rgba(0,0,0,.25)'; g.lineWidth = 1; g.stroke();
+  const col = RED(c.s) ? '#c8102e' : '#1b1b1f'; g.fillStyle = col; g.textAlign = 'left';
+  g.font = `700 ${c.r === 9 ? 12 : 14}px Georgia,serif`; g.fillText(RANKS[c.r], x + 3, y + 14);
+  pip(c.s, x + 3, y + 26, 11);
+  g.textAlign = 'center';
+  if (c.r >= 10) {
+    rr(x + 12, y + 20, CFG.cw - 16, CFG.ch - 26, 3); g.fillStyle = RED(c.s) ? '#fde3e3' : '#e3e8f5'; g.fill(); g.strokeStyle = '#c9a24a'; g.lineWidth = 1.5; g.stroke();
+    g.fillStyle = col; g.font = '700 20px Georgia,serif'; g.fillText(['♞', '♛', '♚'][c.r - 10], x + CFG.cw / 2 + 4, y + 48);
+    g.font = '10px Georgia,serif'; g.fillText(SUITS[c.s], x + CFG.cw / 2 + 4, y + 58);
+  } else if (c.r === 0) { g.fillStyle = col; pip(c.s, x + CFG.cw / 2 + 4, y + 50, 28) }
+  else { g.fillStyle = col; pip(c.s, x + CFG.cw / 2 + 5, y + 48, 18); g.font = '700 11px Georgia,serif'; g.globalAlpha = .55; g.fillText(RANKS[c.r], x + CFG.cw / 2 + 5, y + 61); g.globalAlpha = 1 }
+}
+function slot(x, y, label) {
+  rr(x, y, CFG.cw, CFG.ch, 5); g.fillStyle = 'rgba(0,0,0,.18)'; g.fill(); g.strokeStyle = 'rgba(255,255,255,.22)'; g.lineWidth = 1.5; g.stroke();
+  if (label) { g.fillStyle = 'rgba(255,255,255,.3)'; g.textAlign = 'center'; g.font = '22px Georgia,serif'; g.fillText(label, x + CFG.cw / 2, y + CFG.ch / 2 + 8) }
+}
+function draw() {
+  g.drawImage(felt, 0, 0);
+  // brass rail header
+  const gr = g.createLinearGradient(0, 0, 0, 56); gr.addColorStop(0, '#3a2412'); gr.addColorStop(1, '#5b3a1e'); g.fillStyle = gr; g.fillRect(0, 0, W, 56);
+  g.fillStyle = '#c9a24a'; g.fillRect(0, 55, W, 3);
+  g.fillStyle = '#f2d38a'; g.textAlign = 'left'; g.font = '700 17px Georgia,serif'; g.fillText('Royal Solitaire', 12, 25);
+  g.font = '12px system-ui,sans-serif'; g.fillStyle = '#e8d5ad';
+  const t = Math.floor(S.t), mm = Math.floor(t / 60), ss = String(t % 60).padStart(2, '0');
+  g.fillText(`Score ${S.score}   Moves ${S.moves}   ${mm}:${ss}`, 12, 45);
+  g.textAlign = 'right'; g.fillText('Best ' + best, W - 12, 45);
+  // stock & waste
+  if (S.stock.length) { card({ up: false }, colX(0), TOPY); if (S.stock.length > 1) { g.fillStyle = 'rgba(255,255,255,.8)'; g.font = '700 10px system-ui'; g.textAlign = 'center'; g.fillText(S.stock.length, colX(0) + CFG.cw / 2, TOPY + CFG.ch + 12) } }
+  else slot(colX(0), TOPY, '↻');
+  const dragging = S.drag && S.drag.moved ? S.drag : null;
+  const wv = S.waste.slice(-3);
+  if (!wv.length) slot(colX(1), TOPY);
+  wv.forEach((c, i) => { if (dragging && dragging.src.kind === 'waste' && i === wv.length - 1) return; card(c, colX(1) + i * 8, TOPY) });
+  for (let i = 0; i < 4; i++) {
+    const f = S.found[i], hidden = dragging && dragging.src.kind === 'found' && dragging.src.i === i;
+    const top = f[f.length - (hidden ? 2 : 1)];
+    if (top) card(top, colX(3 + i), TOPY); else slot(colX(3 + i), TOPY, SUITS[i]);
+  }
+  for (let i = 0; i < 7; i++) {
+    const p = S.tab[i];
+    if (!p.length) slot(colX(i), TABY, 'K');
+    p.forEach((c, k) => { if (dragging && dragging.src.kind === 'tab' && dragging.src.i === i && k >= dragging.src.k) return; card(c, colX(i), tabY(p, k)) });
+  }
+  if (dragging) dragging.cards.forEach((c, k) => card(c, dragging.x, dragging.y + k * CFG.faceUpStep));
+  // buttons
+  for (const b of BTNS) {
+    rr(b.x, 600, 104, 32, 10); g.fillStyle = b.id === 'auto' && allUp() ? '#c9a24a' : 'rgba(0,0,0,.35)'; g.fill();
+    g.strokeStyle = 'rgba(242,211,138,.6)'; g.stroke();
+    g.fillStyle = b.id === 'auto' && allUp() ? '#2a1a0a' : '#f2d38a'; g.textAlign = 'center'; g.font = '600 13px system-ui,sans-serif'; g.fillText(b.label, b.x + 52, 621);
+  }
+  if (S.mode === 'won') {
+    for (const b of S.bounce) if (b.delay <= 0) card(b.c, b.x, b.y);
+    rr(40, 250, 280, 150, 20); g.fillStyle = 'rgba(30,18,8,.88)'; g.fill(); g.strokeStyle = '#c9a24a'; g.lineWidth = 2; g.stroke();
+    g.textAlign = 'center'; g.fillStyle = '#f2d38a'; g.font = '700 30px Georgia,serif'; g.fillText('You win!', W / 2, 298);
+    g.fillStyle = '#fff'; g.font = '15px system-ui'; g.fillText(`Score ${S.score}  ·  ${S.moves} moves  ·  ${mm}:${ss}`, W / 2, 330);
+    g.fillText('Best ' + best, W / 2, 354); g.fillStyle = '#e8d5ad'; g.fillText('Tap to deal again', W / 2, 382);
+  }
+}
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  if (S.mode === 'play') S.t += dt;
+  if (S.mode === 'won') for (const b of S.bounce) { b.delay -= dt; if (b.delay > 0) continue; b.x += b.vx * dt; b.y += b.vy * dt; b.vy += 700 * dt; if (b.y > H - CFG.ch) { b.y = H - CFG.ch; b.vy *= -.75 } }
+  draw(); requestAnimationFrame(loop);
+}
+deal();
+window.__state = () => S; // read-only hook for automated play tests
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

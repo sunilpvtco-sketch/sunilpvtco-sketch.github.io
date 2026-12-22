@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Super Over</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Super Over — cricket batting. Chase the target in 2 overs with 3 wickets. Tap SWING as the ball reaches the bat: timing decides the shot. */
+const K = Kit({ id: 'super-over', title: 'Super Over', bg: '#2f9e44' });
+const { g, W, H } = K;
+const BALLS = 12, WKTS = 3, BAT_Y = 520;
+const field = K.grass(W, H, '#4caf50'), pitch = K.noise(80, 380, '#d8c08a', 18);
+let S;
+function newGame() { S = { runs: 0, wkts: 0, balls: 0, target: K.ri(22, 34), mode: 'title', ball: null, swing: 0, msg: '', log: [], wait: 1, crowd: 0 } }
+function bowl() {
+  const type = K.pick(['fast', 'fast', 'spin', 'yorker', 'bouncer']), speed = type === 'fast' ? 520 : type === 'spin' ? 360 : type === 'yorker' ? 560 : 480;
+  S.ball = { y: 150, x: W / 2 + K.rand(-12, 12), vx: type === 'spin' ? K.rand(-40, 40) : K.rand(-10, 10), speed, type, z: 0, hit: false, done: false };
+  S.msg = { fast: 'Fast ball', spin: 'Spinner', yorker: 'Yorker!', bouncer: 'Bouncer' }[type]; K.sfx('click');
+}
+function swing() {
+  if (S.mode === 'title') { S.mode = 'play'; S.wait = .8; return } if (S.mode === 'over') return newGame();
+  if (S.swing > 0 || !S.ball || S.ball.hit || S.ball.done) return; S.swing = .35; K.sfx('jump');
+  const err = (S.ball.y - BAT_Y) / S.ball.speed * 1000; // ms early (-) / late (+)
+  const a = Math.abs(err);
+  if (a > 130) return; // whiff
+  S.ball.hit = true;
+  let runs = a < 25 ? 6 : a < 50 ? 4 : a < 75 ? K.pick([2, 3]) : a < 100 ? 1 : 0;
+  if (S.ball.type === 'yorker' && a > 40) runs = Math.min(runs, 1);
+  const caught = runs === 0 ? Math.random() < .5 : (runs >= 2 && runs <= 3 && Math.random() < .12);
+  const dir = K.clamp(-err / 60, -1.2, 1.2);
+  S.ball.vx = dir * 420; S.ball.vy = -(runs >= 4 ? 640 : 300 + runs * 60); S.ball.z = runs === 6 ? 1 : 0; S.ball.result = caught ? 'W' : runs;
+  K.sfx(runs >= 4 ? 'hit' : 'tap');
+}
+K.on('down', swing); K.on('key', k => { if (k === ' ') swing() });
+function result(r) {
+  S.balls++; S.log.push(r);
+  if (r === 'W') { S.wkts++; S.msg = S.ball && S.ball.hit ? 'CAUGHT! Out' : 'BOWLED!'; K.sfx('lose'); K.shake = .3 }
+  else { S.runs += r; S.msg = r === 6 ? 'SIX!' : r === 4 ? 'FOUR!' : r ? `${r} run${r > 1 ? 's' : ''}` : 'Dot ball'; if (r >= 4) { S.crowd = 1.5; K.sfx('win'); K.burst(W / 2, 200, '#ffd43b', 40, 300) } }
+  S.ball = null; S.wait = 1.4;
+  if (S.runs >= S.target) end(true); else if (S.wkts >= WKTS || S.balls >= BALLS) end(false);
+}
+function end(win) { S.mode = 'over'; S.win = win; if (win) K.best(K.best() + 1); K.sfx(win ? 'win' : 'lose') }
+function update(dt) {
+  S.swing = Math.max(0, S.swing - dt); S.crowd = Math.max(0, S.crowd - dt);
+  if (S.mode !== 'play') return;
+  if (!S.ball) { S.wait -= dt; if (S.wait <= 0) bowl(); return }
+  const b = S.ball;
+  if (!b.hit) { b.y += b.speed * dt; b.x += b.vx * dt; if (b.type === 'bouncer') b.z = Math.max(0, Math.sin((b.y - 150) / 370 * Math.PI) * 30); if (b.y > BAT_Y + 40) { b.done = true; result(Math.abs(b.x - W / 2) < 14 && Math.random() < .55 ? 'W' : 0) } }
+  else { b.x += b.vx * dt; b.y += b.vy * dt; b.vy *= .995; if (b.y < -20 || b.x < -20 || b.x > W + 20 || (b.vy > -160)) result(b.result) ; else b.vy += 120 * dt }
+}
+function draw() {
+  g.drawImage(field, 0, 0);
+  g.strokeStyle = 'rgba(255,255,255,.07)'; g.lineWidth = 30; for (let r = 80; r < 700; r += 60) { g.beginPath(); g.arc(W / 2, 560, r, Math.PI, 0); g.stroke() }
+  // crowd stand
+  g.fillStyle = '#343a40'; g.fillRect(0, 0, W, 70); for (let i = 0; i < 90; i++) K.circle((i * 37) % W + 4, 14 + (i % 4) * 14 + (S.crowd ? Math.sin(K.t * 25 + i) * 3 : 0), 5, ['#e03131', '#1c7ed6', '#fab005', '#fff', '#2f9e44'][i % 5]);
+  g.fillStyle = '#f1f3f5'; g.fillRect(0, 70, W, 6);
+  g.drawImage(pitch, W / 2 - 40, 150); g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(W / 2 - 40, 480); g.lineTo(W / 2 + 40, 480); g.moveTo(W / 2 - 40, 190); g.lineTo(W / 2 + 40, 190); g.stroke();
+  for (const [y, s] of [[170, .6], [BAT_Y + 26, 1]]) for (const dx of [-6, 0, 6]) { g.fillStyle = '#f8f0d8'; g.fillRect(W / 2 + dx * s - 1.5, y - 26 * s, 3, 26 * s) }
+  // bowler
+  K.circle(W / 2, 130, 8, '#f1c27d'); g.fillStyle = '#1c7ed6'; g.fillRect(W / 2 - 7, 138, 14, 20);
+  // batter
+  g.save(); g.translate(W / 2 + 22, BAT_Y); g.fillStyle = '#f8f9fa'; g.fillRect(-10, -6, 20, 34); K.circle(0, -16, 10, '#f1c27d'); g.fillStyle = '#1864ab'; g.beginPath(); g.arc(0, -18, 11, Math.PI, 0); g.fill();
+  g.rotate(S.swing > 0 ? -1.8 + (1 - S.swing / .35) * 2.6 : .5); g.fillStyle = '#e8c48c'; K.rr(-4, 0, 9, 46, 3); g.fill(); g.fillStyle = '#5c3a1e'; g.fillRect(-2, -14, 5, 16); g.restore();
+  if (S.ball) { const b = S.ball; g.fillStyle = 'rgba(0,0,0,.3)'; g.beginPath(); g.ellipse(b.x + 2, b.y + 4, 5, 2.5, 0, 0, 7); g.fill(); K.circle(b.x, b.y - b.z * 30 - (b.hit && b.result === 6 ? 20 : 0), 6, '#c92a2a'); K.circle(b.x - 1.5, b.y - b.z * 30 - 1.5, 2, '#ffa8a8') }
+  // scoreboard
+  K.rr(10, 84, W - 20, 56, 12); g.fillStyle = 'rgba(0,0,0,.6)'; g.fill();
+  K.text(`${S.runs}/${S.wkts}`, 24, 120, 28, '#fff', 'left', 900); K.text(`Overs ${Math.floor(S.balls / 6)}.${S.balls % 6} / 2`, 24, 136, 11, '#ced4da', 'left', 700);
+  K.text(`Target ${S.target}`, W - 24, 108, 14, '#ffd43b', 'right', 900); K.text(`Need ${Math.max(0, S.target - S.runs)} from ${BALLS - S.balls}`, W - 24, 128, 12, '#fff', 'right', 700);
+  S.log.slice(-6).forEach((r, i) => { K.circle(110 + i * 22, 112, 9, r === 'W' ? '#e03131' : r >= 4 ? '#7048e8' : '#495057'); K.text(String(r), 110 + i * 22, 116, 10, '#fff', 'center', 900) });
+  if (S.msg) K.text(S.msg, W / 2, 170, 20, '#fff', 'center', 900);
+  K.button({ x: 230, y: 570, w: 120, h: 54 }, 'SWING', { col: '#e8590c', on: S.swing > 0 });
+  K.text('Tap as the ball reaches the bat', 20, 602, 11, '#ebfbee', 'left', 700);
+  if (S.mode === 'title') K.panel('SUPER OVER', ['Chase the target in 2 overs', '3 wickets in hand', 'Tap SWING just as the ball arrives', 'Perfect timing = SIX!', 'Tap to face the first ball']);
+  if (S.mode === 'over') K.panel(S.win ? 'YOU WON THE MATCH!' : 'MATCH LOST', [`${S.runs}/${S.wkts} chasing ${S.target}`, 'Matches won: ' + K.best(), 'Tap to bat again'], { accent: S.win ? '#ffd43b' : '#ff8787' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

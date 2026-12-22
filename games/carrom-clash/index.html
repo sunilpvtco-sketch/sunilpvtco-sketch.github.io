@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Carrom Clash</title>
+<style>
+html,body{margin:0;height:100%;background:#24160c;overflow:hidden;touch-action:none;user-select:none}
+canvas{display:block;margin:auto;width:min(100vw,56.25vh);height:min(100vh,177.78vw)}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Carrom Clash board game"></canvas>
+<script src="../_kit/compat.js"></script>
+<script>
+{
+/** Physics and rules knobs. */
+const CFG = { coinR: 8.6, strikerR: 12.5, pocketR: 15, maxPower: 980, friction: 1.25, decel: 55, wallBounce: .72, strikerMass: 2.2, cpuNoise: .025, cpuThink: 1 };
+const W = 360, H = 640, BX = 22, BY = 150, BS = 316; // playing surface
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const dpr = Math.min(2, devicePixelRatio || 1); cv.width = W * dpr; cv.height = H * dpr; g.scale(dpr, dpr);
+let wins = 0; try { wins = +localStorage.getItem('carromWins') || 0 } catch (e) {}
+
+/* ---------- textures: wood grain for frame and plywood surface ---------- */
+function wood(w, h, base, dark, lines, vertical) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d');
+  x.fillStyle = base; x.fillRect(0, 0, w, h);
+  for (let i = 0; i < lines; i++) {
+    const o = Math.random() * (vertical ? w : h), amp = 2 + Math.random() * 6, f = .004 + Math.random() * .01, ph = Math.random() * 6;
+    x.strokeStyle = dark; x.globalAlpha = .05 + Math.random() * .12; x.lineWidth = .6 + Math.random() * 1.6; x.beginPath();
+    for (let t = 0; t <= (vertical ? h : w); t += 4) { const v = o + Math.sin(t * f + ph) * amp + Math.sin(t * f * 3.1) * amp * .3; vertical ? x.lineTo(v, t) : x.lineTo(t, v) }
+    x.stroke();
+  }
+  x.globalAlpha = 1;
+  const d = x.getImageData(0, 0, w, h), p = d.data;
+  for (let i = 0; i < p.length; i += 4) { const n = (Math.random() - .5) * 12; p[i] += n; p[i + 1] += n; p[i + 2] += n }
+  x.putImageData(d, 0, 0); return c;
+}
+const frameTex = wood(W, 400, '#6b3a1c', '#2a1206', 140, false);
+const surf = wood(BS, BS, '#f1d9a6', '#a8773e', 120, true);
+const table = (() => { const c = wood(W, H, '#3a2414', '#140a04', 90, false), x = c.getContext('2d'); const v = x.createRadialGradient(W / 2, 310, 120, W / 2, 310, 480); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.6)'); x.fillStyle = v; x.fillRect(0, 0, W, H); return c })();
+
+/* ---------- state ---------- */
+const POCKETS = [[BX + 14, BY + 14], [BX + BS - 14, BY + 14], [BX + 14, BY + BS - 14], [BX + BS - 14, BY + BS - 14]];
+const BASE = { 0: BY + BS - 46, 1: BY + 46 }, BMIN = BX + 66, BMAX = BX + BS - 66, CX = BX + BS / 2, CY = BY + BS / 2;
+let S;
+function rack() {
+  const coins = [{ x: CX, y: CY, kind: 'queen' }];
+  for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3 + Math.PI / 6; coins.push({ x: CX + Math.cos(a) * CFG.coinR * 2.05, y: CY + Math.sin(a) * CFG.coinR * 2.05, kind: i % 2 ? 'black' : 'white' }) }
+  for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6, r = i % 2 ? CFG.coinR * 3.6 : CFG.coinR * 4.1; coins.push({ x: CX + Math.cos(a) * r, y: CY + Math.sin(a) * r, kind: i % 2 ? 'white' : 'black' }) }
+  coins.forEach(c => Object.assign(c, { vx: 0, vy: 0, r: CFG.coinR, m: 1, gone: false }));
+  return coins;
+}
+function newGame() {
+  S = { mode: 'play', coins: rack(), turn: 0, phase: 'place', striker: { x: CX, y: BASE[0], vx: 0, vy: 0, r: CFG.strikerR, m: CFG.strikerMass, gone: false },
+    potted: { 0: 0, 1: 0 }, queenOwner: -1, queenPending: -1, aim: null, shotPots: [], msg: 'Your turn — slide the striker, then pull back to shoot', think: 0, t: 0, shots: 0 };
+}
+const own = p => p === 0 ? 'white' : 'black';
+
+/* ---------- physics ---------- */
+const bodies = () => [S.striker, ...S.coins].filter(b => !b.gone);
+function physics(dt) {
+  const B = bodies(), n = 4, h = dt / n;
+  for (let s = 0; s < n; s++) {
+    for (const b of B) {
+      b.x += b.vx * h; b.y += b.vy * h;
+      const sp = Math.hypot(b.vx, b.vy);
+      if (sp > 0) { const ns = Math.max(0, sp * Math.exp(-CFG.friction * h) - CFG.decel * h); b.vx *= ns / sp; b.vy *= ns / sp }
+      if (b.x < BX + b.r) { b.x = BX + b.r; b.vx = Math.abs(b.vx) * CFG.wallBounce } if (b.x > BX + BS - b.r) { b.x = BX + BS - b.r; b.vx = -Math.abs(b.vx) * CFG.wallBounce }
+      if (b.y < BY + b.r) { b.y = BY + b.r; b.vy = Math.abs(b.vy) * CFG.wallBounce } if (b.y > BY + BS - b.r) { b.y = BY + BS - b.r; b.vy = -Math.abs(b.vy) * CFG.wallBounce }
+      for (const [px, py] of POCKETS) if (Math.hypot(b.x - px, b.y - py) < CFG.pocketR - b.r * .25) { b.gone = true; b.vx = b.vy = 0; S.shotPots.push(b); sparkle(px, py) }
+    }
+    for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) {
+      const a = B[i], b = B[j]; if (a.gone || b.gone) continue;
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), md = a.r + b.r;
+      if (d >= md || d === 0) continue;
+      const nx = dx / d, ny = dy / d, ov = md - d;
+      a.x -= nx * ov * b.m / (a.m + b.m); a.y -= ny * ov * b.m / (a.m + b.m); b.x += nx * ov * a.m / (a.m + b.m); b.y += ny * ov * a.m / (a.m + b.m);
+      const rv = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny; if (rv > 0) continue;
+      const imp = -(1 + .92) * rv / (1 / a.m + 1 / b.m);
+      a.vx -= imp * nx / a.m; a.vy -= imp * ny / a.m; b.vx += imp * nx / b.m; b.vy += imp * ny / b.m;
+      if (Math.abs(rv) > 120) S.clack = .08;
+    }
+  }
+  return B.every(b => b.gone || Math.hypot(b.vx, b.vy) < 4);
+}
+const fx = [];
+function sparkle(x, y) { for (let i = 0; i < 12; i++) { const a = Math.random() * 7; fx.push({ x, y, vx: Math.cos(a) * 80, vy: Math.sin(a) * 80, a: 1 }) } }
+
+/* ---------- rules ---------- */
+function returnToCenter(c) {
+  c.gone = false; c.vx = c.vy = 0; let a = 0, r = 0;
+  do { c.x = CX + Math.cos(a) * r; c.y = CY + Math.sin(a) * r; a += 1.1; r += 1.5 } while (S.coins.some(o => o !== c && !o.gone && Math.hypot(o.x - c.x, o.y - c.y) < c.r * 2));
+}
+function resolve() {
+  const p = S.turn, pots = S.shotPots; S.shotPots = []; S.shots++;
+  const mine = pots.filter(c => c.kind === own(p)).length, theirs = pots.filter(c => c.kind === own(1 - p)).length;
+  const queen = pots.some(c => c.kind === 'queen'), foul = pots.includes(S.striker);
+  S.potted[p] += mine; S.potted[1 - p] += theirs;
+  let again = mine > 0 && !foul, msg = '';
+  if (S.queenPending === p) { if (mine && !foul) { S.queenOwner = p; msg = 'Queen covered! +3' } else { returnToCenter(S.coins[0]); msg = 'Queen not covered — back to the centre' } S.queenPending = -1 }
+  if (queen) { if (mine && !foul) { S.queenOwner = p; msg = 'Queen and cover in one shot! +3' } else if (!foul) { S.queenPending = p; again = true; msg = 'Queen pocketed — pocket a coin next to cover it' } else returnToCenter(S.coins[0]) }
+  if (foul) {
+    S.striker.gone = false;
+    const back = S.coins.find(c => c.gone && c.kind === own(p));
+    if (back) { returnToCenter(back); S.potted[p]--; }
+    msg = 'Foul! Striker pocketed' + (back ? ' — one coin returns' : '');
+  }
+  if (!msg && mine) msg = p === 0 ? 'Nice shot! Go again' : 'CPU goes again';
+  // win check
+  for (const q of [0, 1]) if (S.potted[q] >= 9) {
+    const pts = (S.queenOwner === q ? 3 : 0) + (9 - S.potted[1 - q]);
+    S.mode = 'over'; S.winner = q; S.points = pts;
+    if (q === 0) { wins++; try { localStorage.setItem('carromWins', wins) } catch (e) {} }
+    return;
+  }
+  if (!again) S.turn = 1 - p;
+  S.phase = 'place'; S.striker = { x: CX, y: BASE[S.turn], vx: 0, vy: 0, r: CFG.strikerR, m: CFG.strikerMass, gone: false };
+  S.msg = msg || (S.turn === 0 ? 'Your turn' : 'CPU is thinking…'); S.think = CFG.cpuThink;
+  if (S.turn === 1) S.cpuPlan = planCpu();
+}
+function shoot(vx, vy) { S.striker.vx = vx; S.striker.vy = vy; S.phase = 'move'; S.aim = null }
+
+/* ---------- CPU ---------- */
+function clear(ax, ay, bx, by, skip, rad) {
+  for (const c of S.coins) {
+    if (c.gone || skip.includes(c)) continue;
+    const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy, t = Math.max(0, Math.min(1, ((c.x - ax) * dx + (c.y - ay) * dy) / L));
+    if (Math.hypot(ax + dx * t - c.x, ay + dy * t - c.y) < rad + c.r) return false;
+  }
+  return true;
+}
+function planCpu() {
+  const targets = S.coins.filter(c => !c.gone && (c.kind === 'black' || c.kind === 'queen'));
+  let best = null;
+  for (let sx = BMIN; sx <= BMAX; sx += 12) for (const c of targets) for (const [px, py] of POCKETS) {
+    const dx = px - c.x, dy = py - c.y, d = Math.hypot(dx, dy), ux = dx / d, uy = dy / d;
+    const gx = c.x - ux * (c.r + CFG.strikerR), gy = c.y - uy * (c.r + CFG.strikerR), sy = BASE[1];
+    const ax = gx - sx, ay = gy - sy, ad = Math.hypot(ax, ay);
+    const cut = Math.acos(Math.max(-1, Math.min(1, (ax * ux + ay * uy) / ad)));
+    if (cut > 1.2 || gy < sy - 4) continue;
+    if (!clear(sx, sy, gx, gy, [c], CFG.strikerR) || !clear(c.x, c.y, px, py, [c], c.r)) continue;
+    const score = cut * 120 + d * .35 + ad * .15 + (c.kind === 'queen' ? -15 : 0);
+    if (!best || score < best.score) best = { score, sx, gx, gy, d, ad, cut };
+  }
+  if (!best) { const c = targets[0] || S.coins.find(c => !c.gone); return { sx: CX, gx: c.x, gy: c.y, d: 120, ad: 200, cut: 0 } }
+  return best;
+}
+function cpuShoot() {
+  const P = S.cpuPlan, sy = BASE[1];
+  const a = Math.atan2(P.gy - sy, P.gx - P.sx) + (Math.random() - .5) * CFG.cpuNoise * 2;
+  const sp = Math.min(CFG.maxPower, 330 + P.ad * 1.1 + P.d * 1.4 / Math.max(.35, Math.cos(P.cut)));
+  shoot(Math.cos(a) * sp, Math.sin(a) * sp);
+}
+
+/* ---------- input ---------- */
+function pos(e) { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height } }
+let mode = null;
+cv.addEventListener('pointerdown', e => {
+  const p = pos(e);
+  if (S.mode === 'over') { newGame(); return }
+  if (S.turn !== 0 || S.phase !== 'place') return;
+  if (p.y > 498) { mode = 'slide'; S.striker.x = Math.max(BMIN, Math.min(BMAX, p.x)); fixOverlap(); return }
+  if (Math.hypot(p.x - S.striker.x, p.y - S.striker.y) < 34) { mode = 'aim'; S.aim = { x: p.x, y: p.y } }
+  else if (Math.abs(p.y - BASE[0]) < 24) { mode = 'slide'; S.striker.x = Math.max(BMIN, Math.min(BMAX, p.x)); fixOverlap() }
+});
+cv.addEventListener('pointermove', e => {
+  const p = pos(e);
+  if (mode === 'slide') { S.striker.x = Math.max(BMIN, Math.min(BMAX, p.x)); fixOverlap() }
+  if (mode === 'aim') S.aim = { x: p.x, y: p.y };
+});
+addEventListener('pointerup', () => {
+  if (mode === 'aim' && S.aim) {
+    const dx = S.striker.x - S.aim.x, dy = S.striker.y - S.aim.y, d = Math.min(130, Math.hypot(dx, dy));
+    if (S.blocked) { S.msg = 'Slide the striker clear of the coin first'; S.aim = null }
+    else if (d > 14) { const sp = d / 130 * CFG.maxPower; shoot(dx / Math.hypot(dx, dy) * sp, dy / Math.hypot(dx, dy) * sp) } else S.aim = null;
+  }
+  mode = null;
+});
+function fixOverlap() { for (const c of S.coins) if (!c.gone && Math.hypot(c.x - S.striker.x, c.y - S.striker.y) < c.r + S.striker.r) { S.blocked = true; return } S.blocked = false }
+
+/* ---------- drawing ---------- */
+function boardArt() {
+  g.drawImage(table, 0, 0);
+  g.save(); g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 24; g.shadowOffsetY = 10;
+  g.beginPath(); g.roundRect(BX - 20, BY - 20, BS + 40, BS + 40, 10); g.fillStyle = '#4a2810'; g.fill(); g.restore();
+  g.save(); g.beginPath(); g.roundRect(BX - 20, BY - 20, BS + 40, BS + 40, 10); g.clip(); g.drawImage(frameTex, 0, BY - 140); g.restore();
+  g.strokeStyle = 'rgba(255,220,170,.25)'; g.lineWidth = 2; g.strokeRect(BX - 18, BY - 18, BS + 36, BS + 36);
+  g.drawImage(surf, BX, BY);
+  g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(BX, BY, BS, 3); g.fillRect(BX, BY, 3, BS);
+  g.strokeStyle = '#2b1a0e'; g.fillStyle = '#c0392b'; g.lineWidth = 1.4;
+  // baselines on four sides
+  for (let k = 0; k < 4; k++) {
+    g.save(); g.translate(CX, CY); g.rotate(k * Math.PI / 2); g.translate(-CX, -CY);
+    const y1 = BY + BS - 52, y2 = BY + BS - 40;
+    g.beginPath(); g.moveTo(BMIN, y1); g.lineTo(BMAX, y1); g.moveTo(BMIN, y2); g.lineTo(BMAX, y2); g.stroke();
+    for (const x of [BMIN, BMAX]) { g.beginPath(); g.arc(x, (y1 + y2) / 2, 6.5, 0, 7); g.fill(); g.stroke() }
+    // corner arrow
+    g.beginPath(); g.moveTo(BX + 40, BY + BS - 40); g.lineTo(BX + 92, BY + BS - 92); g.stroke();
+    g.beginPath(); g.arc(BX + 96, BY + BS - 96, 8, Math.PI * .25, Math.PI * 1.25); g.stroke();
+    g.restore();
+  }
+  g.beginPath(); g.arc(CX, CY, 46, 0, 7); g.stroke(); g.beginPath(); g.arc(CX, CY, 12, 0, 7); g.stroke();
+  g.fillStyle = 'rgba(192,57,43,.85)';
+  g.beginPath(); for (let i = 0; i < 16; i++) { const a = i * Math.PI / 8, r = i % 2 ? 16 : 40; g.lineTo(CX + Math.cos(a) * r, CY + Math.sin(a) * r) } g.closePath(); g.globalAlpha = .35; g.fill(); g.globalAlpha = 1;
+  for (const [px, py] of POCKETS) {
+    const gr = g.createRadialGradient(px, py, 2, px, py, CFG.pocketR); gr.addColorStop(0, '#000'); gr.addColorStop(1, '#2b1a0e');
+    g.fillStyle = gr; g.beginPath(); g.arc(px, py, CFG.pocketR, 0, 7); g.fill();
+    g.strokeStyle = '#d9b77a'; g.lineWidth = 1.5; g.beginPath(); g.arc(px, py, CFG.pocketR + 1, 0, 7); g.stroke();
+  }
+}
+function disc(b, kind) {
+  const col = { white: ['#fbf3de', '#d9c9a3'], black: ['#3a2a1e', '#16100a'], queen: ['#e2364a', '#9b1426'], striker: ['#f6efe0', '#cdb98f'] }[kind];
+  g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.arc(b.x + 1.5, b.y + 2.5, b.r, 0, 7); g.fill();
+  const gr = g.createRadialGradient(b.x - b.r * .4, b.y - b.r * .4, 1, b.x, b.y, b.r); gr.addColorStop(0, col[0]); gr.addColorStop(1, col[1]);
+  g.fillStyle = gr; g.beginPath(); g.arc(b.x, b.y, b.r, 0, 7); g.fill();
+  g.strokeStyle = kind === 'black' ? 'rgba(255,255,255,.18)' : 'rgba(0,0,0,.18)'; g.lineWidth = 1;
+  for (const k of [.72, .45]) { g.beginPath(); g.arc(b.x, b.y, b.r * k, 0, 7); g.stroke() }
+  if (kind === 'striker') { g.strokeStyle = '#c0392b'; g.lineWidth = 2; g.beginPath(); g.arc(b.x, b.y, b.r * .6, 0, 7); g.stroke(); g.fillStyle = '#c0392b'; g.beginPath(); g.arc(b.x, b.y, 2.5, 0, 7); g.fill() }
+}
+function hud() {
+  const box = (x, label, n, col, on) => {
+    g.fillStyle = on ? 'rgba(255,220,160,.2)' : 'rgba(0,0,0,.3)'; g.beginPath(); g.roundRect(x, 22, 160, 64, 14); g.fill();
+    if (on) { g.strokeStyle = '#e9c27c'; g.lineWidth = 2; g.stroke() }
+    g.fillStyle = col; g.beginPath(); g.arc(x + 26, 54, 13, 0, 7); g.fill(); g.strokeStyle = 'rgba(0,0,0,.3)'; g.stroke();
+    g.fillStyle = '#f6e7c8'; g.textAlign = 'left'; g.font = '700 15px system-ui,sans-serif'; g.fillText(label, x + 48, 48);
+    g.font = '13px system-ui,sans-serif'; g.fillText(`${n} / 9 coins${(label === 'You' ? S.queenOwner === 0 : S.queenOwner === 1) ? '  ♛' : ''}`, x + 48, 68);
+  };
+  box(12, 'You', S.potted[0], '#fbf3de', S.turn === 0); box(188, 'CPU', S.potted[1], '#2a1d14', S.turn === 1);
+  g.fillStyle = '#f6e7c8'; g.textAlign = 'center'; g.font = '600 14px system-ui,sans-serif'; g.fillText(S.msg, W / 2, 118);
+  // slider for striker
+  if (S.turn === 0 && S.phase === 'place') {
+    g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.roundRect(BMIN - 20, 520, BMAX - BMIN + 40, 30, 15); g.fill();
+    g.fillStyle = '#e9c27c'; g.beginPath(); g.arc(S.striker.x, 535, 13, 0, 7); g.fill();
+    g.fillStyle = '#f6e7c8'; g.font = '12px system-ui,sans-serif'; g.fillText('Slide to move · drag back from the striker to shoot', W / 2, 580);
+    if (S.blocked) { g.fillStyle = '#ff9b8a'; g.fillText('The striker is touching a coin — slide it clear', W / 2, 600) }
+  }
+  g.fillStyle = 'rgba(246,231,200,.6)'; g.font = '12px system-ui,sans-serif'; g.fillText('Wins vs CPU: ' + wins, W / 2, 626);
+}
+function draw() {
+  boardArt();
+  for (const c of S.coins) if (!c.gone) disc(c, c.kind);
+  if (!S.striker.gone) disc(S.striker, 'striker');
+  if (S.aim && S.phase === 'place') {
+    const dx = S.striker.x - S.aim.x, dy = S.striker.y - S.aim.y, d = Math.min(130, Math.hypot(dx, dy)), ux = dx / (Math.hypot(dx, dy) || 1), uy = dy / (Math.hypot(dx, dy) || 1);
+    g.strokeStyle = `hsl(${120 - d / 130 * 120},90%,55%)`; g.lineWidth = 3; g.setLineDash([6, 6]);
+    g.beginPath(); g.moveTo(S.striker.x, S.striker.y); g.lineTo(S.striker.x + ux * (40 + d * 1.6), S.striker.y + uy * (40 + d * 1.6)); g.stroke(); g.setLineDash([]);
+    g.strokeStyle = 'rgba(255,255,255,.5)'; g.lineWidth = 2; g.beginPath(); g.arc(S.striker.x, S.striker.y, S.striker.r + d / 5, 0, 7); g.stroke();
+  }
+  if (S.turn === 1 && S.phase === 'place' && S.cpuPlan) {
+    g.strokeStyle = 'rgba(255,255,255,.35)'; g.setLineDash([4, 6]); g.lineWidth = 2; g.beginPath(); g.moveTo(S.striker.x, S.striker.y); g.lineTo(S.cpuPlan.gx, S.cpuPlan.gy); g.stroke(); g.setLineDash([]);
+  }
+  for (const p of fx) { g.globalAlpha = Math.max(0, p.a); g.fillStyle = '#ffe9a8'; g.beginPath(); g.arc(p.x, p.y, 2.2, 0, 7); g.fill() }
+  g.globalAlpha = 1;
+  hud();
+  if (S.mode === 'over') {
+    g.fillStyle = 'rgba(20,10,4,.88)'; g.beginPath(); g.roundRect(40, 240, 280, 160, 20); g.fill(); g.strokeStyle = '#e9c27c'; g.lineWidth = 2; g.stroke();
+    g.textAlign = 'center'; g.fillStyle = '#e9c27c'; g.font = '800 30px Georgia,serif'; g.fillText(S.winner === 0 ? 'You win the board!' : 'CPU wins', W / 2, 290);
+    g.fillStyle = '#fff'; g.font = '15px system-ui'; g.fillText(`${S.points} points  ·  ${S.shots} shots`, W / 2, 322); g.fillText('Wins vs CPU: ' + wins, W / 2, 346);
+    g.fillStyle = '#f6e7c8'; g.fillText('Tap for a new board', W / 2, 378);
+  }
+}
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(.033, (now - last) / 1000); last = now; S.t += dt;
+  if (S.mode === 'play') {
+    if (S.phase === 'move' && physics(dt)) resolve();
+    if (S.turn === 1 && S.phase === 'place') {
+      S.striker.x += (S.cpuPlan.sx - S.striker.x) * Math.min(1, dt * 5);
+      S.think -= dt; if (S.think <= 0) { S.striker.x = S.cpuPlan.sx; cpuShoot() }
+    }
+  }
+  for (const p of fx) { p.x += p.vx * dt; p.y += p.vy * dt; p.a -= dt * 2 }
+  for (let i = fx.length - 1; i >= 0; i--) if (fx[i].a <= 0) fx.splice(i, 1);
+  draw(); requestAnimationFrame(loop);
+}
+newGame();
+window.__state = () => S; // read-only hook for automated play tests
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

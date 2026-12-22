@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reversi</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Reversi — outflank the CPU's discs to flip them; most discs when the board fills wins. */
+const K = Kit({ id: 'reversi', title: 'Reversi', bg: '#0f3d26' });
+const { g, W, H } = K;
+const CS = 42, BX = (W - CS * 8) / 2, BY = 140, DEPTH = 3;
+const WEIGHT = [100, -20, 10, 5, 5, 10, -20, 100, -20, -50, -2, -2, -2, -2, -50, -20, 10, -2, 1, 1, 1, 1, -2, 10, 5, -2, 1, 0, 0, 1, -2, 5, 5, -2, 1, 0, 0, 1, -2, 5, 10, -2, 1, 1, 1, 1, -2, 10, -20, -50, -2, -2, -2, -2, -50, -20, 100, -20, 10, 5, 5, 10, -20, 100];
+const felt = K.felt(CS * 8, CS * 8, '#1e7a46'), frame = K.wood(W, H, '#4a2c14', '#1a0c03', 60);
+let S;
+function newGame() { const b = Array(64).fill(0); b[27] = b[36] = 2; b[28] = b[35] = 1; S = { b, turn: 1, mode: 'play', think: 0, flips: [], last: -1, msg: 'You are black — tap a glowing square' } }
+function flipsFor(b, i, p) {
+  if (b[i]) return [];
+  const out = [], r0 = i >> 3, c0 = i & 7;
+  for (const [dr, dc] of [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]]) {
+    const line = []; let r = r0 + dr, c = c0 + dc;
+    while (r >= 0 && r < 8 && c >= 0 && c < 8 && b[r * 8 + c] === 3 - p) { line.push(r * 8 + c); r += dr; c += dc }
+    if (line.length && r >= 0 && r < 8 && c >= 0 && c < 8 && b[r * 8 + c] === p) out.push(...line);
+  }
+  return out;
+}
+const legal = (b, p) => [...Array(64).keys()].filter(i => flipsFor(b, i, p).length);
+function apply(b, i, p) { const n = b.slice(); n[i] = p; flipsFor(b, i, p).forEach(j => n[j] = p); return n }
+function evalB(b) { let s = 0; b.forEach((v, i) => { if (v === 2) s += WEIGHT[i]; else if (v === 1) s -= WEIGHT[i] }); return s + (legal(b, 2).length - legal(b, 1).length) * 4 }
+function mm(b, d, p, a, bt) {
+  const ms = legal(b, p);
+  if (!d || (!ms.length && !legal(b, 3 - p).length)) { const diff = b.filter(v => v === 2).length - b.filter(v => v === 1).length; return !ms.length && !legal(b, 3 - p).length ? diff * 1000 : evalB(b) }
+  if (!ms.length) return mm(b, d - 1, 3 - p, a, bt);
+  if (p === 2) { let v = -Infinity; for (const i of ms) { v = Math.max(v, mm(apply(b, i, 2), d - 1, 1, a, bt)); a = Math.max(a, v); if (a >= bt) break } return v }
+  let v = Infinity; for (const i of ms) { v = Math.min(v, mm(apply(b, i, 1), d - 1, 2, a, bt)); bt = Math.min(bt, v); if (a >= bt) break } return v;
+}
+function move(i, p) {
+  S.flips = flipsFor(S.b, i, p).map(j => ({ j, t: 0 })); S.b = apply(S.b, i, p); S.last = i; K.sfx('click');
+  const nxt = 3 - p;
+  if (legal(S.b, nxt).length) { S.turn = nxt; S.msg = nxt === 1 ? 'Your move' : 'CPU is thinking…' }
+  else if (legal(S.b, p).length) { S.msg = (nxt === 1 ? 'You have' : 'CPU has') + ' no move — pass'; S.turn = p }
+  else return end();
+  if (S.turn === 2) S.think = .55;
+}
+function end() {
+  const me = S.b.filter(v => v === 1).length, cpu = S.b.filter(v => v === 2).length;
+  S.mode = 'over'; S.result = me > cpu ? 'YOU WIN!' : me < cpu ? 'CPU WINS' : 'DRAW'; S.score = `${me} – ${cpu}`;
+  if (me > cpu) { K.best(K.best() + 1); K.sfx('win') } else K.sfx('lose');
+}
+K.on('down', (x, y) => {
+  if (S.mode === 'over') return newGame();
+  if (S.turn !== 1) return;
+  const c = Math.floor((x - BX) / CS), r = Math.floor((y - BY) / CS); if (c < 0 || c > 7 || r < 0 || r > 7) return;
+  if (flipsFor(S.b, r * 8 + c, 1).length) move(r * 8 + c, 1); else K.sfx('bad');
+});
+function update(dt) {
+  S.flips.forEach(f => f.t = Math.min(1, f.t + dt * 3));
+  if (S.mode === 'play' && S.turn === 2) { S.think -= dt; if (S.think <= 0) { let best = -1, bv = -Infinity; for (const i of K.shuffle(legal(S.b, 2))) { const v = mm(apply(S.b, i, 2), DEPTH, 1, -Infinity, Infinity); if (v > bv) { bv = v; best = i } } move(best, 2) } }
+}
+function disc(x, y, p, squash = 1) {
+  g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(x + 2, y + 4, CS * .4 * squash, CS * .4, 0, 0, 7); g.fill();
+  const gr = g.createRadialGradient(x - 6, y - 6, 2, x, y, CS * .42); gr.addColorStop(0, p === 1 ? '#5c5f66' : '#ffffff'); gr.addColorStop(1, p === 1 ? '#111' : '#cfd4da');
+  g.fillStyle = gr; g.beginPath(); g.ellipse(x, y, CS * .4 * squash, CS * .4, 0, 0, 7); g.fill();
+}
+function draw() {
+  g.drawImage(frame, 0, 0);
+  const me = S.b.filter(v => v === 1).length, cpu = S.b.filter(v => v === 2).length;
+  K.bar('● You ' + me, 'REVERSI', '○ CPU ' + cpu, { bg: 'rgba(0,0,0,.45)' });
+  K.text(S.msg, W / 2, 100, 14, '#fff', 'center', 800);
+  K.rr(BX - 10, BY - 10, CS * 8 + 20, CS * 8 + 20, 10); g.fillStyle = '#2b1709'; g.fill(); g.drawImage(felt, BX, BY);
+  g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 1.5; for (let k = 0; k <= 8; k++) { g.beginPath(); g.moveTo(BX + k * CS, BY); g.lineTo(BX + k * CS, BY + 8 * CS); g.moveTo(BX, BY + k * CS); g.lineTo(BX + 8 * CS, BY + k * CS); g.stroke() }
+  for (const [r, c] of [[2, 2], [2, 6], [6, 2], [6, 6]]) K.circle(BX + c * CS, BY + r * CS, 4, 'rgba(0,0,0,.5)');
+  const L = S.turn === 1 && S.mode === 'play' ? legal(S.b, 1) : [];
+  for (let i = 0; i < 64; i++) {
+    const x = BX + (i & 7) * CS + CS / 2, y = BY + (i >> 3) * CS + CS / 2;
+    if (S.b[i]) { const f = S.flips.find(f => f.j === i); if (f && f.t < 1) disc(x, y, f.t < .5 ? 3 - S.b[i] : S.b[i], Math.abs(Math.cos(f.t * Math.PI))); else disc(x, y, S.b[i]) }
+    else if (L.includes(i)) K.circle(x, y, 6 + Math.sin(K.t * 5) * 1.5, 'rgba(255,255,255,.35)');
+    if (i === S.last) K.circle(x, y, 3, '#e03131');
+  }
+  K.text('Wins vs CPU: ' + K.best(), W / 2, 530, 13, '#f1e3c4', 'center', 700);
+  if (S.mode === 'over') K.panel(S.result, ['Final discs ' + S.score, 'Wins: ' + K.best(), 'Tap for a new game'], { accent: S.result === 'YOU WIN!' ? '#ffd166' : '#ff8787' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

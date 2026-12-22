@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Table Tennis</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Table Tennis — first to 11 against the CPU. Drag your paddle; hit with the paddle's edge to add angle. */
+const K = Kit({ id: 'paddle-duel', title: 'Table Tennis', bg: '#0b3d2e' });
+const { g, W, H } = K;
+const T = { x: 30, y: 70, w: 300, h: 520 }, PW = 64, PH = 12;
+const table = (() => { const c = K.noise(T.w, T.h, '#1b6ec2', 14), x = c.getContext('2d'); x.strokeStyle = '#fff'; x.lineWidth = 4; x.strokeRect(2, 2, T.w - 4, T.h - 4); x.lineWidth = 2; x.beginPath(); x.moveTo(T.w / 2, 0); x.lineTo(T.w / 2, T.h); x.stroke(); return c })();
+const floor = K.wood(W, H, '#5c3a1e', '#2a1608', 70);
+let S;
+function newGame() { S = { me: W / 2, cpu: W / 2, score: [0, 0], mode: 'title', serve: 0 }; resetBall() }
+function resetBall() { const dir = S.serve === 0 ? -1 : 1; S.ball = { x: W / 2, y: S.serve === 0 ? T.y + T.h - 60 : T.y + 60, vx: K.rand(-80, 80), vy: 0, z: 0, waiting: 1 }; S.dir = dir }
+function hit(paddleX, toward) { const off = (S.ball.x - paddleX) / (PW / 2); const sp = Math.min(560, Math.hypot(S.ball.vx, S.ball.vy) * 1.05 + 20); S.ball.vx = off * 260; S.ball.vy = toward * Math.max(300, sp); K.sfx('tap') }
+function point(w) { S.score[w]++; K.sfx(w === 0 ? 'coin' : 'bad'); S.serve = (S.score[0] + S.score[1]) % 4 < 2 ? 0 : 1; if ((S.score[w] >= 11 && S.score[w] - S.score[1 - w] >= 2)) { S.mode = 'over'; S.winner = w; if (w === 0) { K.best(K.best() + 1); K.sfx('win') } else K.sfx('lose') } resetBall() }
+K.on('down', x => { if (S.mode === 'title') S.mode = 'play'; else if (S.mode === 'over') newGame(); S.me = x });
+K.on('move', (x, y, d) => { if (d || S.mode === 'play') S.me = K.clamp(x, T.x + PW / 2 - 20, T.x + T.w - PW / 2 + 20) });
+function update(dt) {
+  if (K.held('ArrowLeft')) S.me -= 380 * dt; if (K.held('ArrowRight')) S.me += 380 * dt; S.me = K.clamp(S.me, T.x, T.x + T.w);
+  if (S.mode !== 'play') return;
+  const b = S.ball;
+  if (b.waiting > 0) { b.waiting -= dt; if (b.waiting <= 0) { b.vy = S.dir * 320; b.vx = K.rand(-120, 120) } return }
+  b.x += b.vx * dt; b.y += b.vy * dt; b.z = Math.abs(Math.sin((b.y - T.y) / T.h * Math.PI * 2)) * 12;
+  if (b.x < T.x + 6 || b.x > T.x + T.w - 6) { b.vx *= -1; b.x = K.clamp(b.x, T.x + 6, T.x + T.w - 6) }
+  const cpuTarget = b.vy < 0 ? b.x + b.vx * .05 : W / 2, sp = 250 + (S.score[0] - S.score[1]) * 8;
+  S.cpu += K.clamp(cpuTarget - S.cpu, -sp * dt, sp * dt);
+  const myY = T.y + T.h - 30, cpuY = T.y + 30;
+  if (b.vy > 0 && b.y > myY - 8 && b.y < myY + 10 && Math.abs(b.x - S.me) < PW / 2 + 8) hit(S.me, -1);
+  if (b.vy < 0 && b.y < cpuY + 8 && b.y > cpuY - 10 && Math.abs(b.x - S.cpu) < PW / 2 + 8) hit(S.cpu, 1);
+  if (b.y > T.y + T.h + 20) point(1); if (b.y < T.y - 20) point(0);
+}
+function paddle(x, y, col) { g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(x + 3, y + 5, PW / 2, PH, 0, 0, 7); g.fill(); g.fillStyle = col; g.beginPath(); g.ellipse(x, y, PW / 2, PH, 0, 0, 7); g.fill(); g.fillStyle = 'rgba(255,255,255,.25)'; g.beginPath(); g.ellipse(x - 6, y - 3, PW / 3, PH / 2.5, 0, 0, 7); g.fill(); g.fillStyle = '#8a5a2b'; g.fillRect(x - 4, y + (col === '#e03131' ? 6 : -18), 8, 14) }
+function draw() {
+  g.drawImage(floor, 0, 0);
+  K.shadow(24, 12); g.drawImage(table, T.x, T.y); K.noShadow();
+  g.fillStyle = 'rgba(255,255,255,.85)'; g.fillRect(T.x - 8, T.y + T.h / 2 - 3, T.w + 16, 6); g.fillStyle = 'rgba(255,255,255,.3)'; for (let x = T.x; x < T.x + T.w; x += 6) g.fillRect(x, T.y + T.h / 2 - 8, 1, 10);
+  paddle(S.cpu, T.y + 30, '#212529'); paddle(S.me, T.y + T.h - 30, '#e03131');
+  const b = S.ball; g.fillStyle = 'rgba(0,0,0,.3)'; g.beginPath(); g.ellipse(b.x + 3, b.y + 4, 6, 3, 0, 0, 7); g.fill(); K.circle(b.x, b.y - b.z, 7, '#fff4e6'); K.circle(b.x - 2, b.y - b.z - 2, 2.5, '#fff');
+  K.rr(W / 2 - 70, 14, 140, 44, 12); g.fillStyle = 'rgba(0,0,0,.55)'; g.fill();
+  K.text(`${S.score[0]}  :  ${S.score[1]}`, W / 2, 45, 26, '#fff', 'center', 900); K.text('YOU', W / 2 - 100, 42, 13, '#ff8787', 'center', 800); K.text('CPU', W / 2 + 100, 42, 13, '#ced4da', 'center', 800);
+  K.text('Wins ' + K.best(), W / 2, 625, 12, '#e8d5ad', 'center', 700);
+  if (S.mode === 'title') K.panel('TABLE TENNIS', ['Drag to move your red paddle', 'Hit with the edge to angle shots', 'First to 11, win by 2', 'Tap to start']);
+  if (S.mode === 'over') K.panel(S.winner === 0 ? 'YOU WIN!' : 'CPU WINS', [`${S.score[0]} – ${S.score[1]}`, 'Tap to play again'], { accent: S.winner ? '#ff8787' : '#ffd166' });
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Joker Poker</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Joker Poker — video poker with one wild joker (Kings or Better). */
+const K = Kit({ id: 'joker-poker', title: 'Joker Poker', bg: '#0b1d4a' });
+const { g, W, H } = K, C = K.cards;
+/** Pay table: multiplier per credit bet. */
+const PAY = [['Natural Royal', 800], ['Five of a Kind', 200], ['Wild Royal', 100], ['Straight Flush', 50], ['Four of a Kind', 20], ['Full House', 7], ['Flush', 5], ['Straight', 3], ['Three of a Kind', 2], ['Two Pair', 1], ['Kings or Better', 1]];
+const felt = K.felt(W, H, '#14327a');
+let S = { mode: 'bet', credits: 100, bet: 5, hand: [], held: [false, false, false, false, false], deck: [], win: null, last: 0 };
+try { S.credits = +localStorage.getItem('jp-credits') || 100 } catch (e) {}
+const save = () => { try { localStorage.setItem('jp-credits', S.credits) } catch (e) {} };
+
+/** Best category index in PAY for five cards (joker tried as every card). */
+function evaluate(h) {
+  const j = h.findIndex(c => c.joker);
+  if (j < 0) return natural(h, false);
+  let best = 99;
+  for (let s = 0; s < 4; s++) for (let r = 0; r < 13; r++) { const t = h.slice(); t[j] = { s, r }; best = Math.min(best, natural(t, true)) }
+  return best;
+}
+function natural(h, wild) {
+  const rs = h.map(c => c.r), cnt = {}; rs.forEach(r => cnt[r] = (cnt[r] || 0) + 1);
+  const counts = Object.values(cnt).sort((a, b) => b - a), flush = h.every(c => c.s === h[0].s);
+  const u = [...new Set(rs)].sort((a, b) => a - b);
+  const straight = u.length === 5 && (u[4] - u[0] === 4 || u.join() === '0,9,10,11,12');
+  const royal = straight && u.join() === '0,9,10,11,12';
+  if (counts[0] === 5) return 1;
+  if (royal && flush) return wild ? 2 : 0;
+  if (straight && flush) return 3;
+  if (counts[0] === 4) return 4;
+  if (counts[0] === 3 && counts[1] === 2) return 5;
+  if (flush) return 6; if (straight) return 7;
+  if (counts[0] === 3) return 8;
+  if (counts[0] === 2 && counts[1] === 2) return 9;
+  if (counts[0] === 2) { const pr = +Object.keys(cnt).find(k => cnt[k] === 2); if (pr === 0 || pr >= 12) return 10 }
+  return 99;
+}
+function deal() {
+  if (S.mode === 'held') return draw();
+  if (S.credits < S.bet) { S.credits = 100; K.float('Free refill: 100 credits', W / 2, 520, '#8ce99a') }
+  S.credits -= S.bet; S.deck = C.deck(1); S.hand = S.deck.splice(0, 5); S.held = [false, false, false, false, false]; S.win = null; S.mode = 'held';
+  const e = evaluate(S.hand); if (e < 99) S.hint = PAY[e][0];
+  K.sfx('card'); save();
+}
+function draw() {
+  S.hand = S.hand.map((c, i) => S.held[i] ? c : S.deck.pop());
+  const e = evaluate(S.hand); S.mode = 'bet'; S.hint = null;
+  if (e < 99) { const amt = PAY[e][1] * S.bet * (e === 0 && S.bet === 5 ? 5 : 1); S.credits += amt; S.win = { e, amt }; K.sfx(amt >= 20 * S.bet ? 'win' : 'coin'); K.burst(W / 2, 330, '#ffd166', 30, 260); K.best(S.credits) }
+  else { S.win = { e: 99, amt: 0 }; K.sfx('bad') }
+  save();
+}
+const CX = i => 12 + i * 68, CY = 300, CW = 62, CH = 90;
+const B = { betone: { x: 12, y: 470, w: 100, h: 48 }, betmax: { x: 124, y: 470, w: 100, h: 48 }, deal: { x: 236, y: 470, w: 112, h: 48 } };
+K.on('down', (x, y) => {
+  if (S.mode === 'held') for (let i = 0; i < 5; i++) if (x >= CX(i) && x <= CX(i) + CW && y >= CY - 10 && y <= CY + CH + 30) { S.held[i] = !S.held[i]; K.sfx('click'); return }
+  if (K.hit(B.deal, x, y)) return deal();
+  if (S.mode === 'bet' && K.hit(B.betone, x, y)) { S.bet = S.bet % 5 + 1; K.sfx('tap') }
+  if (S.mode === 'bet' && K.hit(B.betmax, x, y)) { S.bet = 5; deal() }
+});
+K.on('key', k => { if (k === ' ' || k === 'Enter') deal(); if (S.mode === 'held' && '12345'.includes(k)) S.held[+k - 1] = !S.held[+k - 1] });
+function draw0() {
+  g.drawImage(felt, 0, 0);
+  g.fillStyle = K.vgrad(0, 52, ['#3a2a06', '#1d1503']); g.fillRect(0, 0, W, 52); g.fillStyle = '#e9b949'; g.fillRect(0, 51, W, 2);
+  K.text('JOKER POKER', W / 2, 33, 22, '#ffd166', 'center', 900, 'Georgia,serif');
+  // pay table
+  K.rr(10, 62, W - 20, 200, 12); g.fillStyle = 'rgba(0,0,20,.55)'; g.fill(); g.strokeStyle = '#e9b949'; g.lineWidth = 1.5; g.stroke();
+  PAY.forEach(([n, m], i) => {
+    const y = 80 + i * 17.2, hot = S.win && S.win.e === i, hint = S.mode === 'held' && S.hint === n;
+    if (hot || hint) { g.fillStyle = hot ? 'rgba(255,209,102,.35)' : 'rgba(255,255,255,.1)'; g.fillRect(14, y - 12, W - 28, 16) }
+    K.text(n, 22, y, 12, hot ? '#fff' : '#ffe8a3', 'left', 700);
+    K.text(String(m * S.bet * (i === 0 && S.bet === 5 ? 5 : 1)), W - 22, y, 12, hot ? '#fff' : '#ffe8a3', 'right', 800);
+  });
+  for (let i = 0; i < 5; i++) {
+    const c = S.hand[i];
+    if (c) C.draw(c, CX(i), CY, CW, CH, { wild: c.joker }); else C.draw(null, CX(i), CY, CW, CH, { up: false, back: '#1c3f9e' });
+    if (S.held[i]) { K.rr(CX(i) + 6, CY + CH + 8, CW - 12, 20, 6); g.fillStyle = '#ffd166'; g.fill(); K.text('HELD', CX(i) + CW / 2, CY + CH + 23, 12, '#3a2a06', 'center', 900) }
+  }
+  const msg = S.mode === 'held' ? 'Tap cards to hold, then DRAW' : S.win ? (S.win.amt ? `${PAY[S.win.e][0]}! You win ${S.win.amt}` : 'No win — deal again') : 'Choose your bet and DEAL';
+  K.text(msg, W / 2, 285, 15, S.win && S.win.amt ? '#ffd166' : '#dfe6ff', 'center', 800);
+  K.button(B.betone, `BET ${S.bet}`, { col: '#5f3dc4', disabled: S.mode !== 'bet' });
+  K.button(B.betmax, 'BET MAX', { col: '#c2255c', disabled: S.mode !== 'bet' });
+  K.button(B.deal, S.mode === 'held' ? 'DRAW' : 'DEAL', { col: '#2f9e44' });
+  K.rr(12, 536, W - 24, 56, 14); g.fillStyle = 'rgba(0,0,0,.4)'; g.fill();
+  K.text('CREDITS', 30, 560, 11, '#9fb2e8', 'left', 800); K.text(String(S.credits), 30, 582, 22, '#ffd166', 'left', 900);
+  K.text('BEST', W - 30, 560, 11, '#9fb2e8', 'right', 800); K.text(String(K.best()), W - 30, 582, 22, '#fff', 'right', 900);
+  K.text('The Joker is wild · 5 credits pays 4000 for a Natural Royal', W / 2, 618, 10.5, 'rgba(255,255,255,.55)');
+}
+K.expose(() => S);
+K.run(() => {}, draw0);
+}
+</script>
+</body>
+</html>

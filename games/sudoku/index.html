@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sudoku</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Sudoku — freshly generated puzzles with a unique solution, notes, hints and three difficulty levels. */
+const K = Kit({ id: 'sudoku', title: 'Sudoku', bg: '#f1f3f5', lowBest: true });
+const { g, W, H } = K;
+const CS = 38, BX = (W - CS * 9) / 2, BY = 110, LEVELS = [['Easy', 38], ['Medium', 46], ['Hard', 53]];
+const paper = K.noise(W, H, '#f8f9fa', 6);
+let level = 1; try { level = +localStorage.getItem('sudoku-level') || 1 } catch (e) {}
+let S;
+const rc = i => [Math.floor(i / 9), i % 9];
+function ok(b, i, v) { const [r, c] = rc(i); for (let k = 0; k < 9; k++) { if (b[r * 9 + k] === v || b[k * 9 + c] === v) return false } const br = r - r % 3, bc = c - c % 3; for (let a = 0; a < 3; a++) for (let d = 0; d < 3; d++) if (b[(br + a) * 9 + bc + d] === v) return false; return true }
+function fill(b) { const i = b.indexOf(0); if (i < 0) return true; for (const v of K.shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9])) if (ok(b, i, v)) { b[i] = v; if (fill(b)) return true; b[i] = 0 } return false }
+function count(b, lim = 2) { const i = b.indexOf(0); if (i < 0) return 1; let n = 0; for (let v = 1; v <= 9 && n < lim; v++) if (ok(b, i, v)) { b[i] = v; n += count(b, lim - n); b[i] = 0 } return n }
+function newGame() {
+  const sol = Array(81).fill(0); fill(sol);
+  const puz = sol.slice(); let removed = 0;
+  for (const i of K.shuffle([...Array(81).keys()])) { if (removed >= LEVELS[level][1]) break; const v = puz[i]; puz[i] = 0; if (count(puz.slice()) !== 1) puz[i] = v; else removed++ }
+  S = { sol, given: puz.map(Boolean), b: puz.slice(), notes: Array(81).fill(0).map(() => new Set()), sel: puz.indexOf(0), noteMode: false, mistakes: 0, t: 0, mode: 'play', hints: 3 };
+}
+function enter(v) {
+  if (S.mode !== 'play' || S.sel < 0 || S.given[S.sel]) return;
+  if (S.noteMode && v) { const n = S.notes[S.sel]; n.has(v) ? n.delete(v) : n.add(v); K.sfx('click'); return }
+  if (!v) { S.b[S.sel] = 0; return }
+  S.b[S.sel] = v;
+  if (v !== S.sol[S.sel]) { S.mistakes++; K.sfx('bad'); K.shake = .15; if (S.mistakes >= 3) { S.mode = 'lost'; K.sfx('lose') } return }
+  K.sfx('tap'); S.notes[S.sel].clear();
+  const [r, c] = rc(S.sel); for (let k = 0; k < 9; k++) { S.notes[r * 9 + k].delete(v); S.notes[k * 9 + c].delete(v) }
+  if (S.b.every((x, i) => x === S.sol[i])) { S.mode = 'won'; K.best(Math.floor(S.t), 'time' + level); K.sfx('win'); K.burst(W / 2, 280, '#4dabf7', 50, 300) }
+}
+function hint() { if (S.hints <= 0 || S.mode !== 'play') return; const empty = S.b.map((v, i) => v !== S.sol[i] ? i : -1).filter(i => i >= 0); if (!empty.length) return; const i = S.sel >= 0 && S.b[S.sel] !== S.sol[S.sel] ? S.sel : K.pick(empty); S.sel = i; S.hints--; enter(S.sol[i]) }
+const PAD = [...Array(9)].map((_, k) => ({ x: 10 + k * 38.4, y: 470, w: 34, h: 50, v: k + 1 }));
+const BTN = { erase: { x: 10, y: 534, w: 80, h: 40 }, notes: { x: 98, y: 534, w: 80, h: 40 }, hint: { x: 186, y: 534, w: 80, h: 40 }, lvl: { x: 274, y: 534, w: 76, h: 40 }, newg: { x: 110, y: 586, w: 140, h: 38 } };
+K.on('down', (x, y) => {
+  if (S.mode !== 'play') { newGame(); return }
+  const c = Math.floor((x - BX) / CS), r = Math.floor((y - BY) / CS); if (c >= 0 && c < 9 && r >= 0 && r < 9) { S.sel = r * 9 + c; K.sfx('click'); return }
+  for (const p of PAD) if (K.hit(p, x, y)) return enter(p.v);
+  if (K.hit(BTN.erase, x, y)) enter(0); if (K.hit(BTN.notes, x, y)) S.noteMode = !S.noteMode; if (K.hit(BTN.hint, x, y)) hint();
+  if (K.hit(BTN.lvl, x, y)) { level = (level + 1) % 3; try { localStorage.setItem('sudoku-level', level) } catch (e) {} newGame() }
+  if (K.hit(BTN.newg, x, y)) newGame();
+});
+K.on('key', k => { if (/^[1-9]$/.test(k)) enter(+k); if (k === 'Backspace' || k === '0') enter(0); if (k === 'n') S.noteMode = !S.noteMode; const d = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -9, ArrowDown: 9 }[k]; if (d && S.sel >= 0) S.sel = (S.sel + d + 81) % 81 });
+function draw() {
+  g.drawImage(paper, 0, 0);
+  const t = Math.floor(S.t), best = K.best(null, 'time' + level);
+  K.text('SUDOKU', 18, 40, 24, '#212529', 'left', 900); K.text(LEVELS[level][0], W - 18, 40, 15, '#1971c2', 'right', 800);
+  K.text(`⏱ ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}   ·   Mistakes ${S.mistakes}/3   ·   Best ${best ? Math.floor(best / 60) + ':' + String(best % 60).padStart(2, '0') : '—'}`, W / 2, 80, 13, '#495057', 'center', 700);
+  const sv = S.sel >= 0 ? S.b[S.sel] : 0, [sr, sc] = S.sel >= 0 ? rc(S.sel) : [-1, -1];
+  K.shadow(12, 4, 'rgba(0,0,0,.15)'); g.fillStyle = '#fff'; g.fillRect(BX, BY, CS * 9, CS * 9); K.noShadow();
+  for (let i = 0; i < 81; i++) {
+    const [r, c] = rc(i), x = BX + c * CS, y = BY + r * CS;
+    if (r === sr || c === sc || (Math.floor(r / 3) === Math.floor(sr / 3) && Math.floor(c / 3) === Math.floor(sc / 3))) { g.fillStyle = '#e7f5ff'; g.fillRect(x, y, CS, CS) }
+    if (sv && S.b[i] === sv) { g.fillStyle = '#a5d8ff'; g.fillRect(x, y, CS, CS) }
+    if (i === S.sel) { g.fillStyle = '#74c0fc'; g.fillRect(x, y, CS, CS) }
+    if (S.b[i]) K.text(String(S.b[i]), x + CS / 2, y + CS / 2 + 8, 22, S.given[i] ? '#212529' : S.b[i] === S.sol[i] ? '#1864ab' : '#e03131', 'center', S.given[i] ? 800 : 600);
+    else for (const n of S.notes[i]) K.text(String(n), x + 7 + ((n - 1) % 3) * 12, y + 11 + Math.floor((n - 1) / 3) * 12, 9, '#868e96', 'center', 600);
+  }
+  for (let k = 0; k <= 9; k++) { g.strokeStyle = k % 3 ? '#ced4da' : '#343a40'; g.lineWidth = k % 3 ? 1 : 2.5; g.beginPath(); g.moveTo(BX + k * CS, BY); g.lineTo(BX + k * CS, BY + 9 * CS); g.moveTo(BX, BY + k * CS); g.lineTo(BX + 9 * CS, BY + k * CS); g.stroke() }
+  for (const p of PAD) { const left = 9 - S.b.filter((v, i) => v === p.v && v === S.sol[i]).length; K.button(p, String(p.v), { col: left ? '#1971c2' : '#adb5bd', size: 20, r: 10 }); if (left) K.text(String(left), p.x + p.w - 6, p.y + 12, 8, '#d0ebff', 'center', 700) }
+  K.button(BTN.erase, 'Erase', { col: '#868e96', size: 13 }); K.button(BTN.notes, S.noteMode ? 'Notes ON' : 'Notes', { col: S.noteMode ? '#f08c00' : '#868e96', size: 13 });
+  K.button(BTN.hint, `Hint (${S.hints})`, { col: '#2f9e44', size: 13, disabled: !S.hints }); K.button(BTN.lvl, LEVELS[level][0], { col: '#7048e8', size: 13 });
+  K.button(BTN.newg, 'New puzzle', { col: '#212529', size: 13 });
+  if (S.mode === 'won') K.panel('SOLVED!', [`${LEVELS[level][0]} in ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`, `${S.mistakes} mistake${S.mistakes === 1 ? '' : 's'}`, 'Tap for a new puzzle']);
+  if (S.mode === 'lost') K.panel('3 MISTAKES', ['The puzzle is over', 'Tap to try a new one'], { accent: '#ff8787' });
+}
+newGame();
+K.expose(() => S);
+K.run(dt => { if (S.mode === 'play') S.t += dt }, draw);
+}
+</script>
+</body>
+</html>

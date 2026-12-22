@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Teen Patti</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Teen Patti — 3-card game vs 2 CPU players with chips. Trail > Pure sequence > Sequence > Colour > Pair > High card. */
+const K = Kit({ id: 'teen-patti', title: 'Teen Patti', bg: '#3b0a0a' });
+const { g, W, H } = K, C = K.cards;
+const CFG = { boot: 10, start: 1000, potLimit: 400, maxRounds: 4 };
+const felt = K.felt(W, H, '#7a1414');
+const NAMES = ['You', 'Arjun', 'Priya'], RANKN = ['High card', 'Pair', 'Colour', 'Sequence', 'Pure sequence', 'Trail'];
+let chips = [CFG.start, CFG.start, CFG.start]; try { const c = JSON.parse(localStorage.getItem('tp-chips')); if (c) chips = c } catch (e) {}
+let S;
+/** Hand strength: category * 1e6 + kickers (A is high, A-2-3 counts as the second-best run). */
+function rank(h) {
+  const v = h.map(c => c.r === 0 ? 14 : c.r + 1).sort((a, b) => b - a), suited = h.every(c => c.s === h[0].s);
+  const run = (v[0] - v[1] === 1 && v[1] - v[2] === 1) || v.join() === '14,3,2';
+  const runHi = v.join() === '14,3,2' ? 14.5 : v[0];
+  let cat, key;
+  if (v[0] === v[2]) { cat = 5; key = v[0] }
+  else if (run && suited) { cat = 4; key = runHi }
+  else if (run) { cat = 3; key = runHi }
+  else if (suited) { cat = 2; key = v[0] * 400 + v[1] * 20 + v[2] }
+  else if (v[0] === v[1] || v[1] === v[2]) { const p = v[1], k = v[0] === v[1] ? v[2] : v[0]; cat = 1; key = p * 20 + k }
+  else { cat = 0; key = v[0] * 400 + v[1] * 20 + v[2] }
+  return cat * 1e6 + key;
+}
+function deal() {
+  if (chips.some(c => c < CFG.boot * 4)) chips = chips.map(c => Math.max(c, CFG.start / 2));
+  const deck = C.deck(0);
+  S = { mode: 'play', hands: [0, 1, 2].map(() => [deck.pop(), deck.pop(), deck.pop()]), active: [true, true, true], pot: 0, stake: CFG.boot, turn: 0, round: 0, think: 0, msg: 'Boot of 10 collected. Your move.', bets: [0, 0, 0] };
+  for (let p = 0; p < 3; p++) { chips[p] -= CFG.boot; S.pot += CFG.boot }
+  K.sfx('card');
+}
+const alive = () => S.active.filter(Boolean).length;
+function act(p, a) {
+  if (a === 'pack') { S.active[p] = false; S.msg = `${NAMES[p]} packed`; K.sfx('tap') }
+  else { if (a === 'raise') S.stake = Math.min(S.stake * 2, 160); const amt = Math.min(S.stake, chips[p]); chips[p] -= amt; S.pot += amt; S.bets[p] += amt; S.msg = `${NAMES[p]} ${a === 'raise' ? 'raised to' : 'bet'} ${amt}`; K.sfx('coin') }
+  if (a === 'show' || alive() === 1 || S.pot >= CFG.potLimit) return showdown();
+  do { S.turn = (S.turn + 1) % 3; if (S.turn === 0) S.round++ } while (!S.active[S.turn]);
+  if (S.round >= CFG.maxRounds) return showdown();
+  S.think = .9;
+}
+function showdown() {
+  const ps = [0, 1, 2].filter(p => S.active[p]);
+  const w = ps.reduce((a, b) => rank(S.hands[b]) > rank(S.hands[a]) ? b : a);
+  chips[w] += S.pot; S.mode = 'over'; S.winner = w;
+  S.msg = ps.length > 1 ? `${NAMES[w]} wins with ${RANKN[Math.floor(rank(S.hands[w]) / 1e6)]}` : `${NAMES[w]} wins — everyone else packed`;
+  w === 0 ? (K.sfx('win'), K.burst(W / 2, 470, '#ffd166', 40, 280)) : K.sfx('lose');
+  K.best(chips[0]); try { localStorage.setItem('tp-chips', JSON.stringify(chips)) } catch (e) {}
+}
+function cpu() {
+  const p = S.turn, s = Math.floor(rank(S.hands[p]) / 1e6), hi = rank(S.hands[p]) % 1e6, r = Math.random();
+  const strength = s + (s === 0 ? hi / 8000 : .5);
+  if (alive() === 2 && S.round >= 2 && strength > 1.3 && r < .5) return act(p, 'show');
+  if (strength < .7 && r < .25 + S.round * .15) return act(p, 'pack');
+  if (strength > 2 && r < .5) return act(p, 'raise');
+  if (r < .08) return act(p, 'raise'); // bluff
+  act(p, 'chaal');
+}
+const B = { pack: { x: 12, y: 572, w: 80, h: 48 }, chaal: { x: 98, y: 572, w: 84, h: 48 }, raise: { x: 188, y: 572, w: 80, h: 48 }, show: { x: 274, y: 572, w: 74, h: 48 } };
+K.on('down', (x, y) => {
+  if (S.mode === 'over') { deal(); return }
+  if (S.turn !== 0) return;
+  if (K.hit(B.pack, x, y)) act(0, 'pack');
+  else if (K.hit(B.chaal, x, y)) act(0, 'chaal');
+  else if (K.hit(B.raise, x, y)) act(0, 'raise');
+  else if (K.hit(B.show, x, y) && alive() === 2) act(0, 'show');
+});
+function update(dt) { if (S.mode === 'play' && S.turn !== 0) { S.think -= dt; if (S.think <= 0) cpu() } }
+function seat(p, x, y) {
+  const show = S.mode === 'over' && S.active[p] || p === 0;
+  S.hands[p].forEach((c, i) => C.draw(c, x - 50 + i * 30, y, 50, 72, { up: show, dim: !S.active[p], back: '#1b1b6b' }));
+  K.rr(x - 62, y + 78, 124, 40, 12); g.fillStyle = S.turn === p && S.mode === 'play' ? 'rgba(255,209,102,.3)' : 'rgba(0,0,0,.35)'; g.fill();
+  K.text(NAMES[p] + (S.active[p] ? '' : ' · packed'), x, y + 95, 13, '#fff', 'center', 800);
+  K.text('₹ ' + chips[p], x, y + 112, 12, '#ffd166', 'center', 800);
+  if (show && S.mode === 'over' && S.active[p]) K.text(RANKN[Math.floor(rank(S.hands[p]) / 1e6)], x, y - 8, 12, '#ffe8a3', 'center', 800);
+}
+function draw() {
+  g.drawImage(felt, 0, 0);
+  g.strokeStyle = '#e9b949'; g.lineWidth = 3; g.beginPath(); g.ellipse(W / 2, 300, 160, 120, 0, 0, 7); g.stroke();
+  K.bar('Chips ₹' + chips[0], 'TEEN PATTI', 'Best ₹' + K.best(), { bg: 'rgba(0,0,0,.4)' });
+  seat(1, 90, 70); seat(2, 270, 70);
+  K.circle(W / 2, 290, 42, 'rgba(0,0,0,.35)'); K.text('POT', W / 2, 282, 11, '#ffe8a3', 'center', 800); K.text('₹ ' + S.pot, W / 2, 304, 20, '#ffd166', 'center', 900);
+  K.text('Stake ₹' + S.stake + ' · Round ' + (S.round + 1), W / 2, 350, 12, '#ffe8a3');
+  K.rr(16, 372, W - 32, 30, 15); g.fillStyle = 'rgba(0,0,0,.35)'; g.fill(); K.text(S.msg, W / 2, 392, 13, '#fff', 'center', 800);
+  seat(0, W / 2, 420);
+  if (S.mode === 'play') { const r = Math.floor(rank(S.hands[0]) / 1e6); K.text('Your hand: ' + RANKN[r], W / 2, 413, 12, '#8ce99a', 'center', 800) }
+  const mine = S.turn === 0 && S.mode === 'play';
+  K.button(B.pack, 'PACK', { col: '#495057', disabled: !mine, size: 13 });
+  K.button(B.chaal, 'CHAAL ' + S.stake, { col: '#2f9e44', disabled: !mine, size: 13 });
+  K.button(B.raise, 'RAISE', { col: '#e8590c', disabled: !mine, size: 13 });
+  K.button(B.show, 'SHOW', { col: '#7048e8', disabled: !mine || alive() !== 2, size: 13 });
+  if (S.mode === 'over') K.text('Tap to deal the next hand', W / 2, 560, 13, '#ffd166', 'center', 800);
+}
+deal();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

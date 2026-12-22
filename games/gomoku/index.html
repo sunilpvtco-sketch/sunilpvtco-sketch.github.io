@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gomoku</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Gomoku — five stones in a row on a wooden 13×13 board. The CPU scores every point for attack and defence. */
+const K = Kit({ id: 'gomoku', title: 'Gomoku', bg: '#3b2412' });
+const { g, W, H } = K;
+const N = 13, CS = 26, BX = (W - CS * (N - 1)) / 2, BY = 160;
+const wood = K.wood(W, W, '#dcb36b', '#8a5a22', 80), bg = K.wood(W, H, '#4a2c14', '#1a0c03', 60);
+let S;
+function newGame() { S = { b: Array(N * N).fill(0), turn: 1, mode: 'play', think: 0, last: -1, line: null } }
+const at = (r, c) => r < 0 || r >= N || c < 0 || c >= N ? -1 : S.b[r * N + c];
+const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]];
+function five(i, p) {
+  const r = Math.floor(i / N), c = i % N;
+  for (const [dr, dc] of DIRS) { let a = 1, b = 1; while (at(r + dr * a, c + dc * a) === p) a++; while (at(r - dr * b, c - dc * b) === p) b++; if (a + b - 1 >= 5) return [[r - dr * (b - 1), c - dc * (b - 1)], [r + dr * (a - 1), c + dc * (a - 1)]] }
+  return null;
+}
+/** Pattern score for placing p at i: longer and more open runs count far more. */
+function score(i, p) {
+  const r = Math.floor(i / N), c = i % N; let s = 0;
+  for (const [dr, dc] of DIRS) {
+    let n = 1, open = 0;
+    for (const sgn of [1, -1]) { let k = 1; while (at(r + dr * k * sgn, c + dc * k * sgn) === p) { n++; k++ } if (at(r + dr * k * sgn, c + dc * k * sgn) === 0) open++ }
+    s += n >= 5 ? 1e6 : n === 4 ? (open === 2 ? 5e4 : open ? 4e3 : 0) : n === 3 ? (open === 2 ? 3e3 : open ? 300 : 0) : n === 2 ? (open === 2 ? 100 : open ? 20 : 0) : open;
+  }
+  return s;
+}
+function cpu() {
+  let best = -1, bv = -1;
+  for (let i = 0; i < N * N; i++) {
+    if (S.b[i]) continue; const r = Math.floor(i / N), c = i % N;
+    let near = false; for (let dr = -2; dr <= 2 && !near; dr++) for (let dc = -2; dc <= 2; dc++) if (at(r + dr, c + dc) > 0) { near = true; break }
+    if (!near) continue;
+    const v = score(i, 2) * 1.1 + score(i, 1) + Math.random();
+    if (v > bv) { bv = v; best = i }
+  }
+  place(best < 0 ? Math.floor(N * N / 2) : best);
+}
+function place(i) {
+  if (S.b[i]) return; S.b[i] = S.turn; S.last = i; K.sfx('click');
+  const l = five(i, S.turn); if (l) { S.line = l; S.mode = 'over'; S.winner = S.turn; if (S.turn === 1) { K.best(K.best() + 1); K.sfx('win') } else K.sfx('lose'); return }
+  if (S.b.every(Boolean)) { S.mode = 'over'; S.winner = 0; return }
+  S.turn = 3 - S.turn; if (S.turn === 2) S.think = .4;
+}
+K.on('down', (x, y) => {
+  if (S.mode === 'over') return newGame(); if (S.turn !== 1) return;
+  const c = Math.round((x - BX) / CS), r = Math.round((y - BY) / CS); if (r >= 0 && r < N && c >= 0 && c < N) place(r * N + c);
+});
+function update(dt) { if (S.mode === 'play' && S.turn === 2) { S.think -= dt; if (S.think <= 0) cpu() } }
+function stone(x, y, p) {
+  g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.arc(x + 1.5, y + 2.5, CS * .44, 0, 7); g.fill();
+  const gr = g.createRadialGradient(x - 4, y - 4, 1, x, y, CS * .46); gr.addColorStop(0, p === 1 ? '#666' : '#fff'); gr.addColorStop(1, p === 1 ? '#0b0b0b' : '#c9c9c4');
+  K.circle(x, y, CS * .44, gr);
+}
+function draw() {
+  g.drawImage(bg, 0, 0);
+  K.bar('● You', 'GOMOKU', 'Wins ' + K.best(), { bg: 'rgba(0,0,0,.45)' });
+  K.text(S.mode === 'over' ? (S.winner === 1 ? 'Five in a row — you win!' : S.winner === 2 ? 'The CPU made five' : 'Board full') : S.turn === 1 ? 'Your move (black) — get five in a row' : 'CPU is thinking…', W / 2, 100, 14, '#fff', 'center', 800);
+  K.shadow(20, 8); g.drawImage(wood, BX - 20, BY - 20, CS * (N - 1) + 40, CS * (N - 1) + 40); K.noShadow();
+  g.strokeStyle = 'rgba(40,20,5,.8)'; g.lineWidth = 1;
+  for (let k = 0; k < N; k++) { g.beginPath(); g.moveTo(BX, BY + k * CS); g.lineTo(BX + (N - 1) * CS, BY + k * CS); g.moveTo(BX + k * CS, BY); g.lineTo(BX + k * CS, BY + (N - 1) * CS); g.stroke() }
+  for (const [r, c] of [[3, 3], [3, 9], [6, 6], [9, 3], [9, 9]]) K.circle(BX + c * CS, BY + r * CS, 3, '#2a1608');
+  S.b.forEach((p, i) => { if (p) stone(BX + (i % N) * CS, BY + Math.floor(i / N) * CS, p) });
+  if (S.last >= 0) K.circle(BX + (S.last % N) * CS, BY + Math.floor(S.last / N) * CS, 3, '#e03131');
+  if (S.line) { g.strokeStyle = '#ffd166'; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath(); g.moveTo(BX + S.line[0][1] * CS, BY + S.line[0][0] * CS); g.lineTo(BX + S.line[1][1] * CS, BY + S.line[1][0] * CS); g.stroke() }
+  if (S.mode === 'over') K.text('Tap to play again', W / 2, 540, 15, '#ffd166', 'center', 800);
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

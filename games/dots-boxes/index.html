@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dots & Boxes</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Dots & Boxes — draw lines; close a box to claim it and move again. Most boxes wins. */
+const K = Kit({ id: 'dots-boxes', title: 'Dots & Boxes', bg: '#f8f1e3' });
+const { g, W, H } = K;
+const N = 5, GAP = 64, BX = (W - GAP * N) / 2, BY = 150; // N×N boxes
+const paper = (() => { const c = K.noise(W, H, '#fbf6ea', 10), x = c.getContext('2d'); x.strokeStyle = 'rgba(80,140,220,.18)'; for (let y = 0; y < H; y += 22) { x.beginPath(); x.moveTo(0, y); x.lineTo(W, y); x.stroke() } x.strokeStyle = 'rgba(220,80,80,.3)'; x.beginPath(); x.moveTo(30, 0); x.lineTo(30, H); x.stroke(); return c })();
+let S;
+const key = (d, r, c) => `${d}${r},${c}`; // d: 'h' (top edge of box r,c) or 'v' (left edge)
+function newGame() { S = { lines: {}, boxes: {}, turn: 0, score: [0, 0], mode: 'play', think: 0, last: null } }
+const allLines = () => { const L = []; for (let r = 0; r <= N; r++) for (let c = 0; c < N; c++) L.push(key('h', r, c)); for (let r = 0; r < N; r++) for (let c = 0; c <= N; c++) L.push(key('v', r, c)); return L };
+const sides = (r, c, lines) => [key('h', r, c), key('h', r + 1, c), key('v', r, c), key('v', r, c + 1)].filter(k => lines[k] != null).length;
+function boxesOf(k) { const d = k[0], [r, c] = k.slice(1).split(',').map(Number); return (d === 'h' ? [[r - 1, c], [r, c]] : [[r, c - 1], [r, c]]).filter(([a, b]) => a >= 0 && a < N && b >= 0 && b < N) }
+function draw1(k) {
+  S.lines[k] = S.turn; S.last = k; let got = 0; K.sfx('click');
+  for (const [r, c] of boxesOf(k)) if (sides(r, c, S.lines) === 4) { S.boxes[r + ',' + c] = S.turn; S.score[S.turn]++; got++; K.burst(BX + c * GAP + GAP / 2, BY + r * GAP + GAP / 2, S.turn ? '#e64980' : '#1c7ed6', 12, 150) }
+  if (got) K.sfx('coin');
+  if (Object.keys(S.boxes).length === N * N) { S.mode = 'over'; if (S.score[0] > S.score[1]) { K.best(K.best() + 1); K.sfx('win') } else K.sfx('lose'); return }
+  if (!got) S.turn = 1 - S.turn;
+  if (S.turn === 1) S.think = .45;
+}
+function cpu() {
+  const free = allLines().filter(k => S.lines[k] == null);
+  const completes = free.find(k => boxesOf(k).some(([r, c]) => sides(r, c, S.lines) === 3));
+  if (completes) return draw1(completes);
+  const safe = free.filter(k => boxesOf(k).every(([r, c]) => sides(r, c, S.lines) < 2));
+  if (safe.length) return draw1(K.pick(safe));
+  // give away the smallest chain
+  let best = free[0], bestCost = Infinity;
+  for (const k of free) { const t = { ...S.lines, [k]: 1 }; let cost = 0, changed = true; while (changed) { changed = false; for (const f of allLines()) if (t[f] == null && boxesOf(f).some(([r, c]) => sides(r, c, t) === 3)) { t[f] = 0; cost += boxesOf(f).filter(([r, c]) => sides(r, c, t) === 4).length; changed = true } } if (cost < bestCost) { bestCost = cost; best = k } }
+  draw1(best);
+}
+function nearest(x, y) {
+  let best = null, bd = 18;
+  for (const k of allLines()) { if (S.lines[k] != null) continue; const d = k[0], [r, c] = k.slice(1).split(',').map(Number); const mx = BX + c * GAP + (d === 'h' ? GAP / 2 : 0), my = BY + r * GAP + (d === 'v' ? GAP / 2 : 0); const dist = K.dist(x, y, mx, my); if (dist < bd) { bd = dist; best = k } }
+  return best;
+}
+K.on('down', (x, y) => { if (S.mode === 'over') return newGame(); if (S.turn !== 0) return; const k = nearest(x, y); if (k) draw1(k) });
+K.on('move', (x, y) => { S.hover = S.turn === 0 ? nearest(x, y) : null });
+function update(dt) { if (S.mode === 'play' && S.turn === 1) { S.think -= dt; if (S.think <= 0) cpu() } }
+function pen(col, w) { g.strokeStyle = col; g.lineWidth = w; g.lineCap = 'round' }
+function draw() {
+  g.drawImage(paper, 0, 0);
+  K.text('DOTS & BOXES', W / 2, 50, 26, '#343a40', 'center', 900, '"Comic Sans MS","Chalkboard SE",cursive');
+  K.text(`You ${S.score[0]}`, 90, 100, 20, '#1c7ed6', 'center', 900, '"Comic Sans MS",cursive'); K.text(`CPU ${S.score[1]}`, 270, 100, 20, '#e64980', 'center', 900, '"Comic Sans MS",cursive');
+  K.text(S.turn === 0 ? '← your turn' : 'cpu thinking →', W / 2, 100, 12, '#868e96', 'center', 700);
+  for (const [k, p] of Object.entries(S.boxes)) { const [r, c] = k.split(',').map(Number); g.fillStyle = p ? 'rgba(230,73,128,.22)' : 'rgba(28,126,214,.22)'; g.fillRect(BX + c * GAP + 3, BY + r * GAP + 3, GAP - 6, GAP - 6); K.text(p ? 'C' : 'Y', BX + c * GAP + GAP / 2, BY + r * GAP + GAP / 2 + 9, 26, p ? '#e64980' : '#1c7ed6', 'center', 900, '"Comic Sans MS",cursive') }
+  const seg = k => { const d = k[0], [r, c] = k.slice(1).split(',').map(Number), x = BX + c * GAP, y = BY + r * GAP; g.beginPath(); g.moveTo(x, y); g.lineTo(d === 'h' ? x + GAP : x, d === 'v' ? y + GAP : y); g.stroke() };
+  if (S.hover) { pen('rgba(28,126,214,.3)', 5); seg(S.hover) }
+  for (const [k, p] of Object.entries(S.lines)) { pen(p ? '#e64980' : '#1c7ed6', k === S.last ? 6 : 4.5); seg(k) }
+  for (let r = 0; r <= N; r++) for (let c = 0; c <= N; c++) K.circle(BX + c * GAP, BY + r * GAP, 5.5, '#343a40');
+  K.text('Tap between two dots to draw a line', W / 2, 520, 13, '#495057', 'center', 700);
+  K.text('Wins ' + K.best(), W / 2, 545, 12, '#868e96', 'center', 700);
+  if (S.mode === 'over') K.panel(S.score[0] > S.score[1] ? 'YOU WIN!' : S.score[0] < S.score[1] ? 'CPU WINS' : 'DRAW', [`Boxes ${S.score[0]} – ${S.score[1]}`, 'Tap to play again']);
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Memory Match</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Memory Match — flip two cards at a time and find all the matching pairs in as few tries as you can. */
+const K = Kit({ id: 'memory-match', title: 'Memory Match', bg: '#ffe3ec', lowBest: true });
+const { g, W, H } = K;
+const COLS = 4, ROWS = 5, CW = 76, CH = 86, BX = (W - COLS * CW - (COLS - 1) * 8) / 2, BY = 110;
+const SYM = ['star', 'heart', 'moon', 'sun', 'leaf', 'fish', 'bolt', 'drop', 'crown', 'note'];
+const COLR = ['#f59f00', '#e64980', '#5f3dc4', '#f76707', '#2f9e44', '#1c7ed6', '#fab005', '#15aabf', '#d6336c', '#7048e8'];
+const backTex = (() => { const c = K.noise(CW, CH, '#7048e8', 20), x = c.getContext('2d'); x.strokeStyle = 'rgba(255,255,255,.2)'; for (let i = -CH; i < CW; i += 10) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + CH, CH); x.stroke() } return c })();
+let S;
+function newGame() { const deck = K.shuffle([...Array(10).keys(), ...Array(10).keys()]); S = { cards: deck.map(s => ({ s, open: 0, done: false, target: 0 })), pick: [], tries: 0, wait: 0, mode: 'play', t: 0 } }
+function icon(s, x, y, r) {
+  g.fillStyle = COLR[s]; g.strokeStyle = COLR[s]; g.lineWidth = 4; g.lineCap = 'round'; g.beginPath();
+  const n = SYM[s];
+  if (n === 'star') { for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * .45 : r; g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr) } g.fill() }
+  else if (n === 'heart') { g.moveTo(x, y + r * .8); g.bezierCurveTo(x - r * 1.4, y - r * .2, x - r * .5, y - r * 1.2, x, y - r * .35); g.bezierCurveTo(x + r * .5, y - r * 1.2, x + r * 1.4, y - r * .2, x, y + r * .8); g.fill() }
+  else if (n === 'moon') { g.arc(x, y, r, .6, Math.PI * 2 - .6); g.arc(x + r * .5, y, r * .75, Math.PI * 2 - .9, .9, true); g.fill() }
+  else if (n === 'sun') { g.arc(x, y, r * .5, 0, 7); g.fill(); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; g.beginPath(); g.moveTo(x + Math.cos(a) * r * .7, y + Math.sin(a) * r * .7); g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); g.stroke() } }
+  else if (n === 'leaf') { g.moveTo(x - r, y + r); g.quadraticCurveTo(x - r, y - r, x + r, y - r); g.quadraticCurveTo(x + r, y + r, x - r, y + r); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(x - r * .8, y + r * .8); g.lineTo(x + r * .6, y - r * .6); g.stroke() }
+  else if (n === 'fish') { g.ellipse(x - r * .15, y, r * .75, r * .5, 0, 0, 7); g.moveTo(x + r * .5, y); g.lineTo(x + r, y - r * .5); g.lineTo(x + r, y + r * .5); g.fill(); K.circle(x - r * .5, y - r * .1, r * .1, '#fff') }
+  else if (n === 'bolt') { g.moveTo(x + r * .2, y - r); g.lineTo(x - r * .6, y + r * .1); g.lineTo(x, y + r * .1); g.lineTo(x - r * .2, y + r); g.lineTo(x + r * .6, y - r * .1); g.lineTo(x, y - r * .1); g.fill() }
+  else if (n === 'drop') { g.moveTo(x, y - r); g.bezierCurveTo(x + r, y, x + r * .8, y + r, x, y + r); g.bezierCurveTo(x - r * .8, y + r, x - r, y, x, y - r); g.fill() }
+  else if (n === 'crown') { g.moveTo(x - r, y + r * .6); g.lineTo(x - r, y - r * .4); g.lineTo(x - r * .4, y + r * .1); g.lineTo(x, y - r * .7); g.lineTo(x + r * .4, y + r * .1); g.lineTo(x + r, y - r * .4); g.lineTo(x + r, y + r * .6); g.fill() }
+  else { g.ellipse(x - r * .35, y + r * .55, r * .38, r * .28, -.4, 0, 7); g.fill(); g.lineWidth = 5; g.beginPath(); g.moveTo(x, y + r * .5); g.lineTo(x, y - r * .9); g.lineTo(x + r * .7, y - r * .6); g.stroke() }
+}
+const pos = i => [BX + (i % COLS) * (CW + 8), BY + Math.floor(i / COLS) * (CH + 8)];
+K.on('down', (x, y) => {
+  if (S.mode === 'won') return newGame();
+  if (S.wait > 0 || S.pick.length === 2) return;
+  const i = S.cards.findIndex((c, k) => { const [cx, cy] = pos(k); return x >= cx && x <= cx + CW && y >= cy && y <= cy + CH });
+  if (i < 0) return; const c = S.cards[i]; if (c.target || c.done) return;
+  c.target = 1; S.pick.push(i); K.sfx('card');
+  if (S.pick.length === 2) { S.tries++; const [a, b] = S.pick; if (S.cards[a].s === S.cards[b].s) { S.cards[a].done = S.cards[b].done = true; S.pick = []; K.sfx('coin'); K.burst(...pos(b).map((v, k) => v + (k ? CH : CW) / 2), COLR[S.cards[b].s], 14); if (S.cards.every(c => c.done)) { S.mode = 'won'; K.best(S.tries); K.sfx('win') } } else S.wait = .9 }
+});
+function update(dt) {
+  if (S.mode === 'play') S.t += dt;
+  S.cards.forEach(c => c.open = K.clamp(c.open + (c.target ? 1 : -1) * dt * 6, 0, 1));
+  if (S.wait > 0) { S.wait -= dt; if (S.wait <= 0) { S.pick.forEach(i => S.cards[i].target = 0); S.pick = [] } }
+}
+function draw() {
+  g.fillStyle = K.vgrad(0, H, ['#fff0f6', '#e5dbff']); g.fillRect(0, 0, W, H);
+  K.text('MEMORY MATCH', W / 2, 44, 26, '#5f3dc4', 'center', 900);
+  K.text(`Tries ${S.tries}  ·  Pairs ${S.cards.filter(c => c.done).length / 2}/10  ·  Best ${K.best() || '—'}`, W / 2, 80, 14, '#7048e8', 'center', 700);
+  S.cards.forEach((c, i) => {
+    const [x, y] = pos(i), f = Math.abs(Math.cos(c.open * Math.PI)), face = c.open > .5, w = CW * Math.max(.04, f);
+    g.save(); g.translate(x + CW / 2, y); K.shadow(8, 4, 'rgba(95,61,196,.3)'); K.rr(-w / 2, 0, w, CH, 10); g.fillStyle = '#fff'; g.fill(); K.noShadow(); g.clip();
+    if (face) { g.fillStyle = c.done ? '#f8f0fc' : '#fff'; g.fillRect(-w / 2, 0, w, CH); g.scale(f, 1); icon(c.s, 0, CH / 2, 22) } else g.drawImage(backTex, -w / 2, 0, w, CH);
+    g.restore();
+    if (c.done) { K.rr(x, y, CW, CH, 10); g.strokeStyle = COLR[c.s]; g.lineWidth = 3; g.stroke() }
+  });
+  if (S.mode === 'won') K.panel('ALL MATCHED!', [`${S.tries} tries in ${Math.floor(S.t)}s`, 'Best: ' + K.best() + ' tries', 'Tap to play again']);
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

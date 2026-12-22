@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Box Pusher</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Box Pusher — push every crate onto a glowing spot. You can push, never pull. Undo freely. */
+const K = Kit({ id: 'box-pusher', title: 'Box Pusher', bg: '#2b2118' });
+const { g, W, H } = K;
+const LEVELS = [
+  ['#######', '#     #', '# $ x #', '#  @  #', '# $ x #', '#     #', '#######'],
+  ['########', '#      #', '# $$$  #', '#   @  #', '# xxx  #', '#      #', '########'],
+  ['  ####  ', '###  ###', '#  $   #', '# #x#$ #', '#  x @ #', '########'],
+  ['#######', '#x  x #', '# $$  #', '#  @  #', '#######'],
+  ['########', '#      #', '# $  $ #', '#  #@  #', '##x##x##', '########'],
+  ['#########', '#   #   #', '# $ x $ #', '#  @#   #', '# x   $ #', '#   x   #', '#########']
+];
+const crate = K.wood(64, 64, '#c08a4a', '#5c3a14', 18), floor = K.noise(64, 64, '#8a7a66', 16), brick = K.bricks(64, 64, '#7a4a2c', '#3a2414', 32, 16);
+let lvl = 0; try { lvl = +localStorage.getItem('box-level') || 0 } catch (e) {}
+let S;
+function load() {
+  const rows = LEVELS[lvl % LEVELS.length], h = rows.length, w = Math.max(...rows.map(r => r.length)); const walls = new Set(), goals = new Set(), boxes = new Set(); let p = 0;
+  rows.forEach((row, r) => [...row.padEnd(w)].forEach((ch, c) => { const i = r * w + c; if (ch === '#') walls.add(i); if (ch === 'x' || ch === '*') goals.add(i); if (ch === '$' || ch === '*') boxes.add(i); if (ch === '@') p = i }));
+  S = { w, h, walls, goals, boxes, p, moves: 0, pushes: 0, undo: [], mode: 'play', face: 2, cs: Math.min(46, Math.floor(340 / w)), anim: 0 };
+}
+function step(d) {
+  if (S.mode !== 'play') return; const off = [-S.w, 1, S.w, -1][d], n = S.p + off; S.face = d;
+  if (S.walls.has(n)) return;
+  if (S.boxes.has(n)) { const nn = n + off; if (S.walls.has(nn) || S.boxes.has(nn)) { K.sfx('bad'); return } S.undo.push([S.p, [...S.boxes]]); S.boxes.delete(n); S.boxes.add(nn); S.pushes++; K.sfx(S.goals.has(nn) ? 'coin' : 'tap') }
+  else { S.undo.push([S.p, [...S.boxes]]); K.sfx('click') }
+  S.p = n; S.moves++; S.anim = 1;
+  if ([...S.boxes].every(b => S.goals.has(b))) { S.mode = 'won'; K.best(lvl + 1); K.sfx('win') }
+}
+function undo() { const u = S.undo.pop(); if (u) { S.p = u[0]; S.boxes = new Set(u[1]); S.moves++ } }
+const PAD = { up: { x: 140, y: 470, w: 80, h: 56 }, left: { x: 52, y: 530, w: 80, h: 56 }, down: { x: 140, y: 560, w: 80, h: 56 }, right: { x: 228, y: 530, w: 80, h: 56 } };
+let swipe = null;
+K.on('down', (x, y) => {
+  if (S.mode === 'won') { lvl++; try { localStorage.setItem('box-level', lvl) } catch (e) {} load(); return }
+  if (K.hit({ x: 10, y: 470, w: 70, h: 40 }, x, y)) return undo();
+  if (K.hit({ x: 280, y: 470, w: 70, h: 40 }, x, y)) return load();
+  const d = ['up', 'right', 'down', 'left'].findIndex(k => K.hit(PAD[k], x, y)); if (d >= 0) return step(d);
+  swipe = { x, y };
+});
+K.on('up', (x, y) => { if (!swipe) return; const dx = x - swipe.x, dy = y - swipe.y; swipe = null; if (Math.hypot(dx, dy) < 24) return; step(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0)) });
+K.on('key', k => { const d = { ArrowUp: 0, w: 0, ArrowRight: 1, d: 1, ArrowDown: 2, s: 2, ArrowLeft: 3, a: 3 }[k]; if (d != null) step(d); if (k === 'z' || k === 'u') undo(); if (k === 'r') load() });
+function draw() {
+  g.fillStyle = K.vgrad(0, H, ['#3b2d20', '#1a130c']); g.fillRect(0, 0, W, H);
+  K.bar('Level ' + (lvl + 1), 'BOX PUSHER', `${S.moves} moves`, { bg: 'rgba(0,0,0,.45)' });
+  const cs = S.cs, ox = (W - S.w * cs) / 2, oy = 70 + (400 - S.h * cs) / 2;
+  for (let r = 0; r < S.h; r++) for (let c = 0; c < S.w; c++) {
+    const i = r * S.w + c, x = ox + c * cs, y = oy + r * cs;
+    if (S.walls.has(i)) { g.drawImage(brick, 0, 0, 64, 64, x, y, cs, cs); g.fillStyle = 'rgba(0,0,0,.2)'; g.fillRect(x, y + cs - 4, cs, 4) }
+    else { g.drawImage(floor, 0, 0, 64, 64, x, y, cs, cs); g.strokeStyle = 'rgba(0,0,0,.15)'; g.strokeRect(x + .5, y + .5, cs - 1, cs - 1) }
+    if (S.goals.has(i)) { const gl = .5 + Math.sin(K.t * 4) * .2; K.circle(x + cs / 2, y + cs / 2, cs * .28, `rgba(255,212,59,${gl})`); K.circle(x + cs / 2, y + cs / 2, cs * .14, '#ffd43b') }
+  }
+  for (const b of S.boxes) {
+    const x = ox + (b % S.w) * cs, y = oy + Math.floor(b / S.w) * cs, on = S.goals.has(b);
+    K.shadow(6, 3); g.drawImage(crate, x + 3, y + 3, cs - 6, cs - 6); K.noShadow();
+    g.strokeStyle = on ? '#ffd43b' : '#5c3a14'; g.lineWidth = 3; g.strokeRect(x + 4.5, y + 4.5, cs - 9, cs - 9);
+    g.beginPath(); g.moveTo(x + 6, y + 6); g.lineTo(x + cs - 6, y + cs - 6); g.moveTo(x + cs - 6, y + 6); g.lineTo(x + 6, y + cs - 6); g.stroke();
+  }
+  const px = ox + (S.p % S.w) * cs + cs / 2, py = oy + Math.floor(S.p / S.w) * cs + cs / 2 - S.anim * 3; S.anim *= .7;
+  g.fillStyle = 'rgba(0,0,0,.3)'; g.beginPath(); g.ellipse(px, py + cs * .36, cs * .26, cs * .08, 0, 0, 7); g.fill();
+  K.rr(px - cs * .2, py - cs * .05, cs * .4, cs * .38, 6); g.fillStyle = '#1c7ed6'; g.fill();
+  K.circle(px, py - cs * .18, cs * .2, '#f1c27d'); g.fillStyle = '#e8590c'; g.fillRect(px - cs * .2, py - cs * .36, cs * .4, cs * .1);
+  const [ex, ey] = [[0, -1], [1, 0], [0, 1], [-1, 0]][S.face]; K.circle(px - 4 + ex * 3, py - cs * .18 + ey * 2, 2, '#222'); K.circle(px + 4 + ex * 3, py - cs * .18 + ey * 2, 2, '#222');
+  K.button({ x: 10, y: 470, w: 70, h: 40 }, 'Undo', { col: '#495057', size: 13 }); K.button({ x: 280, y: 470, w: 70, h: 40 }, 'Reset', { col: '#c92a2a', size: 13 });
+  for (const [k, lab] of [['up', '▲'], ['left', '◀'], ['down', '▼'], ['right', '▶']]) K.button(PAD[k], lab, { col: '#8a5a2b', size: 20 });
+  if (S.mode === 'won') K.panel('ALL CRATES IN!', [`Level ${lvl + 1} · ${S.moves} moves`, lvl + 1 >= LEVELS.length ? 'All levels done — they loop again' : 'Tap for the next level']);
+}
+load();
+K.expose(() => S);
+K.run(() => {}, draw);
+}
+</script>
+</body>
+</html>

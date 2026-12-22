@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Four in a Row</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Four in a Row — drop discs, connect four in any line before the CPU does. */
+const K = Kit({ id: 'four-in-a-row', title: 'Four in a Row', bg: '#0b2545' });
+const { g, W, H } = K;
+const COLS = 7, ROWS = 6, CS = 48, BX = (W - COLS * CS) / 2, BY = 170, DEPTH = 6;
+let S;
+function newGame() { S = { b: [...Array(COLS)].map(() => []), turn: 1, mode: 'play', drop: null, think: 0, win: null, hover: 3 } }
+const at = (b, c, r) => b[c][r] || 0;
+function winLine(b, p) {
+  for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) for (const [dc, dr] of [[1, 0], [0, 1], [1, 1], [1, -1]]) {
+    const cells = [0, 1, 2, 3].map(k => [c + dc * k, r + dr * k]);
+    if (cells.every(([x, y]) => x >= 0 && x < COLS && y >= 0 && y < ROWS && at(b, x, y) === p)) return cells;
+  }
+  return null;
+}
+function evalB(b) {
+  let s = 0;
+  for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) for (const [dc, dr] of [[1, 0], [0, 1], [1, 1], [1, -1]]) {
+    let me = 0, you = 0, ok = true;
+    for (let k = 0; k < 4; k++) { const x = c + dc * k, y = r + dr * k; if (x < 0 || x >= COLS || y < 0 || y >= ROWS) { ok = false; break } const v = at(b, x, y); if (v === 2) me++; else if (v === 1) you++ }
+    if (!ok || (me && you)) continue; s += [0, 1, 6, 40][me] - [0, 1, 7, 60][you];
+  }
+  b[3].forEach(v => s += v === 2 ? 4 : v === 1 ? -4 : 0);
+  return s;
+}
+const ORDER = [3, 2, 4, 1, 5, 0, 6];
+function negamax(b, d, a, bt, p) {
+  if (winLine(b, 3 - p)) return -100000 - d;
+  if (!d || b.every(col => col.length === ROWS)) return (p === 2 ? 1 : -1) * evalB(b);
+  for (const c of ORDER) { if (b[c].length === ROWS) continue; b[c].push(p); const v = -negamax(b, d - 1, -bt, -a, 3 - p); b[c].pop(); if (v > a) a = v; if (a >= bt) break }
+  return a;
+}
+function cpuCol() {
+  let best = 3, bv = -Infinity;
+  for (const c of ORDER) { if (S.b[c].length === ROWS) continue; S.b[c].push(2); const v = -negamax(S.b, DEPTH, -Infinity, Infinity, 1); S.b[c].pop(); if (v > bv) { bv = v; best = c } }
+  return best;
+}
+function drop(c) { if (S.b[c].length >= ROWS || S.drop) return; S.drop = { c, r: S.b[c].length, p: S.turn, y: BY - CS, vy: 0 }; K.sfx('click') }
+function landed() {
+  const d = S.drop; S.b[d.c].push(d.p); S.drop = null; K.sfx('tap');
+  const w = winLine(S.b, d.p);
+  if (w) { S.win = w; S.mode = 'over'; S.winner = d.p; if (d.p === 1) { K.best(K.best() + 1); K.sfx('win') } else K.sfx('lose'); return }
+  if (S.b.every(col => col.length === ROWS)) { S.mode = 'over'; S.winner = 0; return }
+  S.turn = 3 - S.turn; S.think = .35;
+}
+K.on('move', x => { S.hover = K.clamp(Math.floor((x - BX) / CS), 0, COLS - 1) });
+K.on('down', (x, y) => { if (S.mode === 'over') return newGame(); if (S.turn !== 1) return; const c = Math.floor((x - BX) / CS); if (c >= 0 && c < COLS) { S.hover = c; drop(c) } });
+K.on('key', k => { if (S.turn !== 1) return; if (k === 'ArrowLeft') S.hover = Math.max(0, S.hover - 1); if (k === 'ArrowRight') S.hover = Math.min(6, S.hover + 1); if (k === ' ' || k === 'Enter' || k === 'ArrowDown') drop(S.hover) });
+function update(dt) {
+  if (S.drop) { const d = S.drop, ty = BY + (ROWS - 1 - d.r) * CS + CS / 2; d.vy += 2600 * dt; d.y += d.vy * dt; if (d.y >= ty) { d.y = ty; landed() } return }
+  if (S.mode === 'play' && S.turn === 2) { S.think -= dt; if (S.think <= 0) drop(cpuCol()) }
+}
+function disc(x, y, p, r = CS * .4) {
+  const col = p === 1 ? ['#ffe066', '#f08c00'] : ['#ff8787', '#c92a2a'];
+  const gr = g.createRadialGradient(x - r * .4, y - r * .4, 2, x, y, r); gr.addColorStop(0, col[0]); gr.addColorStop(1, col[1]);
+  K.circle(x, y, r, gr); g.strokeStyle = 'rgba(0,0,0,.2)'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, r * .7, 0, 7); g.stroke();
+}
+function draw() {
+  g.fillStyle = K.vgrad(0, H, ['#13315c', '#0b1a33']); g.fillRect(0, 0, W, H);
+  K.bar('You ●', 'FOUR IN A ROW', 'Wins ' + K.best(), { bg: 'rgba(0,0,0,.35)' });
+  K.text(S.mode === 'over' ? (S.winner === 1 ? 'You connected four!' : S.winner === 2 ? 'CPU connected four' : 'Board full — draw') : S.turn === 1 ? 'Your turn — tap a column' : 'CPU is thinking…', W / 2, 90, 15, '#fff', 'center', 800);
+  if (S.turn === 1 && S.mode === 'play' && !S.drop) disc(BX + S.hover * CS + CS / 2, BY - CS / 2 - 6, 1);
+  for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) { const v = at(S.b, c, r); if (v) disc(BX + c * CS + CS / 2, BY + (ROWS - 1 - r) * CS + CS / 2, v) }
+  if (S.drop) disc(BX + S.drop.c * CS + CS / 2, S.drop.y, S.drop.p);
+  // board with holes punched out
+  g.save(); g.beginPath(); g.roundRect(BX - 10, BY - 6, COLS * CS + 20, ROWS * CS + 16, 14);
+  for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) { const x = BX + c * CS + CS / 2, y = BY + r * CS + CS / 2; g.moveTo(x + CS * .42, y); g.arc(x, y, CS * .42, 0, Math.PI * 2, true) }
+  const gr = g.createLinearGradient(0, BY, 0, BY + ROWS * CS); gr.addColorStop(0, '#2f6fde'); gr.addColorStop(1, '#1b4aa8'); g.fillStyle = gr; K.shadow(18, 8); g.fill('evenodd'); K.noShadow(); g.restore();
+  g.fillStyle = '#163b85'; g.fillRect(BX - 20, BY + ROWS * CS + 10, 16, 40); g.fillRect(BX + COLS * CS + 4, BY + ROWS * CS + 10, 16, 40);
+  if (S.win) { g.strokeStyle = '#fff'; g.lineWidth = 6; g.lineCap = 'round'; const [a, b] = [S.win[0], S.win[3]]; g.beginPath(); g.moveTo(BX + a[0] * CS + CS / 2, BY + (ROWS - 1 - a[1]) * CS + CS / 2); g.lineTo(BX + b[0] * CS + CS / 2, BY + (ROWS - 1 - b[1]) * CS + CS / 2); g.stroke() }
+  if (S.mode === 'over') K.text('Tap to play again', W / 2, 560, 15, '#ffd166', 'center', 800);
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

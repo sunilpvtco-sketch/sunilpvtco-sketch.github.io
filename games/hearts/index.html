@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hearts</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Hearts — 4 players, avoid hearts (1 point each) and the Queen of Spades (13). Shoot the moon to give everyone 26. Game to 100. */
+const K = Kit({ id: 'hearts', title: 'Hearts', bg: '#1d2b53' });
+const { g, W, H } = K, C = K.cards;
+const felt = K.felt(W, H, '#25478f');
+const NAMES = ['You', 'West', 'North', 'East'], POS = [[W / 2, 470], [56, 300], [W / 2, 128], [304, 300]];
+const ord = c => c.r === 0 ? 13 : c.r; // ace high
+const pts = c => c.s === 1 ? 1 : (c.s === 0 && c.r === 11) ? 13 : 0;
+let total = [0, 0, 0, 0], S;
+function deal() {
+  const d = C.deck(0), hands = [[], [], [], []]; d.forEach((c, i) => hands[i % 4].push(c));
+  hands.forEach(h => h.sort((a, b) => a.s - b.s || ord(a) - ord(b)));
+  const lead = hands.findIndex(h => h.some(c => c.s === 3 && c.r === 1));
+  S = { mode: 'play', hands, trick: [], lead, turn: lead, broken: false, taken: [0, 0, 0, 0], first: true, think: .6, msg: '', pause: 0 };
+  S.msg = lead === 0 ? 'You lead the 2♣' : NAMES[lead] + ' leads the 2♣';
+}
+function legal(p) {
+  const h = S.hands[p];
+  if (S.first && !S.trick.length) return h.filter(c => c.s === 3 && c.r === 1);
+  if (!S.trick.length) { const nh = h.filter(c => c.s !== 1); return S.broken || !nh.length ? h : nh }
+  const suit = S.trick[0].c.s, f = h.filter(c => c.s === suit);
+  if (f.length) return f;
+  if (S.first) { const safe = h.filter(c => !pts(c)); if (safe.length) return safe }
+  return h;
+}
+function play(p, c) {
+  S.hands[p].splice(S.hands[p].indexOf(c), 1); S.trick.push({ p, c }); K.sfx('card');
+  if (c.s === 1) S.broken = true;
+  if (S.trick.length === 4) { S.pause = 1.1; return }
+  S.turn = (p + 1) % 4; S.think = .55;
+}
+function endTrick() {
+  const suit = S.trick[0].c.s, win = S.trick.filter(t => t.c.s === suit).reduce((a, b) => ord(b.c) > ord(a.c) ? b : a);
+  const got = S.trick.reduce((a, t) => a + pts(t.c), 0); S.taken[win.p] += got;
+  if (got) K.float(`${NAMES[win.p]} +${got}`, POS[win.p][0], POS[win.p][1] - 20, '#ff8787', 16);
+  S.trick = []; S.first = false; S.turn = win.p; S.think = .6;
+  S.msg = win.p === 0 ? 'You won the trick — your lead' : `${NAMES[win.p]} won the trick`;
+  if (!S.hands[0].length) endHand();
+}
+function endHand() {
+  const moon = S.taken.findIndex(t => t === 26);
+  S.taken.forEach((t, p) => total[p] += moon >= 0 ? (p === moon ? 0 : 26) : t);
+  S.mode = 'hand'; S.moon = moon;
+  if (Math.max(...total) >= 100) { S.mode = 'game'; const best = Math.min(...total); S.winner = total.indexOf(best); if (S.winner === 0) { K.best(K.best() + 1); K.sfx('win') } else K.sfx('lose') }
+  else K.sfx(S.taken[0] === 0 ? 'coin' : 'tap');
+}
+function cpu() {
+  const p = S.turn, L = legal(p);
+  let c;
+  if (!S.trick.length) c = L.slice().sort((a, b) => pts(a) - pts(b) || ord(a) - ord(b))[0];
+  else {
+    const suit = S.trick[0].c.s, hi = Math.max(...S.trick.filter(t => t.c.s === suit).map(t => ord(t.c)));
+    if (L[0].s === suit) { const under = L.filter(x => ord(x) < hi); c = under.length ? under.sort((a, b) => ord(b) - ord(a))[0] : (S.trick.length === 3 && !S.trick.some(t => pts(t.c)) ? L.sort((a, b) => ord(b) - ord(a))[0] : L.sort((a, b) => ord(a) - ord(b))[0]) }
+    else c = L.find(x => x.s === 0 && x.r === 11) || L.filter(x => x.s === 1).sort((a, b) => ord(b) - ord(a))[0] || L.sort((a, b) => ord(b) - ord(a))[0];
+  }
+  play(p, c);
+}
+const handPos = () => { const h = S.hands[0], w = 46, step = Math.min(24, (W - 20 - w) / Math.max(1, h.length - 1)), x0 = W / 2 - (w + step * (h.length - 1)) / 2; return h.map((c, i) => ({ c, x: x0 + i * step, w: i === h.length - 1 ? w : step })) };
+K.on('down', (x, y) => {
+  if (S.mode === 'hand') { deal(); return }
+  if (S.mode === 'game') { total = [0, 0, 0, 0]; deal(); return }
+  if (S.turn !== 0 || S.pause > 0 || S.trick.length === 4) return;
+  const L = legal(0), hit = handPos().find(p => x >= p.x && x <= p.x + p.w && y >= 530 && y <= 600);
+  if (!hit) return;
+  if (!L.includes(hit.c)) { S.msg = S.trick.length ? 'You must follow suit' : (S.first ? 'Lead the 2♣' : 'Hearts are not broken yet'); K.sfx('bad'); return }
+  play(0, hit.c);
+});
+function update(dt) {
+  if (S.mode !== 'play') return;
+  if (S.pause > 0) { S.pause -= dt; if (S.pause <= 0) endTrick(); return }
+  if (S.turn !== 0) { S.think -= dt; if (S.think <= 0) cpu() }
+}
+function draw() {
+  g.drawImage(felt, 0, 0);
+  K.bar('Hearts', 'Scores ' + total.join(' · '), 'Wins ' + K.best(), { bg: 'rgba(0,0,0,.4)' });
+  for (const p of [1, 2, 3]) {
+    const [x, y] = POS[p], n = S.hands[p].length;
+    for (let i = 0; i < Math.min(n, 6); i++) C.draw(null, x - 20 + i * 4, y - 30, 40, 56, { up: false, back: '#5c1a6b' });
+    K.text(`${NAMES[p]} · ${total[p]}`, x, y + 44, 12, S.turn === p ? '#ffd166' : '#dfe6ff', 'center', 800);
+    if (S.taken[p]) K.text('♥ ' + S.taken[p], x, y + 60, 11, '#ff8787', 'center', 800);
+  }
+  const SPOT = [[W / 2 - 25, 330], [W / 2 - 80, 270], [W / 2 - 25, 210], [W / 2 + 30, 270]];
+  for (const t of S.trick) C.draw(t.c, SPOT[t.p][0], SPOT[t.p][1], 50, 72);
+  K.rr(16, 470, W - 32, 30, 15); g.fillStyle = 'rgba(0,0,0,.35)'; g.fill(); K.text(S.msg, W / 2, 490, 13, '#fff', 'center', 800);
+  const L = S.turn === 0 && S.mode === 'play' ? legal(0) : [];
+  for (const p of handPos()) C.draw(p.c, p.x, 540, 46, 66, { sel: L.includes(p.c) && S.trick.length < 4, dim: S.turn === 0 && !L.includes(p.c) });
+  K.text(`You · ${total[0]}` + (S.taken[0] ? `  ·  ♥ ${S.taken[0]} this hand` : ''), W / 2, 625, 12, '#dfe6ff', 'center', 800);
+  if (S.mode === 'hand') K.panel(S.moon >= 0 ? NAMES[S.moon] + ' shot the moon!' : 'Hand over', ['Points this hand: ' + S.taken.join(' · '), 'Totals: ' + total.join(' · '), 'Lowest score wins at 100', 'Tap for the next hand']);
+  if (S.mode === 'game') K.panel(S.winner === 0 ? 'YOU WIN!' : NAMES[S.winner] + ' wins', ['Final: ' + total.map((t, i) => NAMES[i] + ' ' + t).join(', '), 'Lowest score wins', 'Tap for a new game'], { accent: S.winner === 0 ? '#ffd166' : '#ff8787' });
+}
+deal();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>

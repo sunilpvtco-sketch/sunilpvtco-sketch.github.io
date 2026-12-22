@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mole Bash</title>
+</head>
+<body>
+<script src="../_kit/compat.js"></script>
+<script src="../_kit/kit.js"></script>
+<script>
+{
+/* Mole Bash — bop the moles before they duck back down. Golden moles are worth more; don't hit the bunnies. 60 seconds. */
+const K = Kit({ id: 'mole-bash', title: 'Mole Bash', bg: '#5c940d' });
+const { g, W, H } = K;
+const HOLES = [...Array(9)].map((_, i) => ({ x: 70 + (i % 3) * 110, y: 230 + Math.floor(i / 3) * 120, up: 0, kind: null, t: 0, hit: 0 }));
+const lawn = K.grass(W, H, '#69a82e');
+let S;
+function newGame() { S = { score: 0, time: 60, mode: 'title', spawn: .5, combo: 0, hammer: null }; HOLES.forEach(h => { h.up = 0; h.kind = null }) }
+K.on('down', (x, y) => {
+  if (S.mode === 'title') { S.mode = 'play'; return } if (S.mode === 'over') { newGame(); S.mode = 'play'; return }
+  S.hammer = { x, y, t: .15 };
+  const h = HOLES.find(h => h.kind && h.up > .4 && !h.hit && Math.abs(x - h.x) < 46 && y > h.y - 80 && y < h.y + 20);
+  if (!h) { S.combo = 0; return }
+  h.hit = 1; K.shake = .08;
+  if (h.kind === 'bunny') { S.score = Math.max(0, S.score - 30); S.combo = 0; K.float('-30', h.x, h.y - 70, '#ff8787'); K.sfx('bad') }
+  else { S.combo++; const pts = (h.kind === 'gold' ? 50 : 10) + Math.min(5, S.combo) * 2; S.score += pts; K.float('+' + pts, h.x, h.y - 70, h.kind === 'gold' ? '#ffd43b' : '#fff'); K.burst(h.x, h.y - 30, '#fff3bf', 10, 160); K.sfx(h.kind === 'gold' ? 'coin' : 'hit') }
+});
+function update(dt) {
+  if (S.hammer) { S.hammer.t -= dt; if (S.hammer.t <= 0) S.hammer = null }
+  if (S.mode !== 'play') return;
+  S.time -= dt; if (S.time <= 0) { S.time = 0; S.mode = 'over'; K.best(S.score); K.sfx('win'); return }
+  S.spawn -= dt;
+  if (S.spawn <= 0) { const free = HOLES.filter(h => !h.kind); if (free.length) { const h = K.pick(free), r = Math.random(); h.kind = r < .1 ? 'gold' : r < .22 ? 'bunny' : 'mole'; h.t = K.rand(.7, 1.2) - (60 - S.time) / 120; h.up = 0; h.hit = 0 } S.spawn = K.rand(.35, .75) - (60 - S.time) / 200 }
+  for (const h of HOLES) { if (!h.kind) continue; if (h.hit) { h.up -= dt * 5; if (h.up <= 0) { h.kind = null } continue } h.t -= dt; h.up = h.t > 0 ? Math.min(1, h.up + dt * 6) : h.up - dt * 5; if (h.up <= 0 && h.t <= 0) { if (h.kind !== 'bunny') S.combo = 0; h.kind = null } }
+}
+function critter(h) {
+  const rise = K.clamp(h.up, 0, 1) * 64, x = h.x, y = h.y - rise + 20;
+  g.save(); g.beginPath(); g.rect(x - 60, h.y - 120, 120, 120); g.clip();
+  const body = h.kind === 'gold' ? '#fab005' : h.kind === 'bunny' ? '#f8f9fa' : '#8a5a3c';
+  if (h.kind === 'bunny') { g.fillStyle = body; g.beginPath(); g.ellipse(x - 12, y - 46, 8, 22, -.2, 0, 7); g.ellipse(x + 12, y - 46, 8, 22, .2, 0, 7); g.fill(); g.fillStyle = '#ffc9c9'; g.beginPath(); g.ellipse(x - 12, y - 46, 4, 15, -.2, 0, 7); g.ellipse(x + 12, y - 46, 4, 15, .2, 0, 7); g.fill() }
+  g.fillStyle = body; g.beginPath(); g.ellipse(x, y, 34, 40, 0, Math.PI, 0); g.lineTo(x + 34, y + 30); g.lineTo(x - 34, y + 30); g.fill();
+  K.circle(x - 12, y - 14, 6, '#fff'); K.circle(x + 12, y - 14, 6, '#fff');
+  if (h.hit) { g.strokeStyle = '#212529'; g.lineWidth = 2; for (const s of [-12, 12]) { g.beginPath(); g.moveTo(x + s - 4, y - 18); g.lineTo(x + s + 4, y - 10); g.moveTo(x + s + 4, y - 18); g.lineTo(x + s - 4, y - 10); g.stroke() } }
+  else { K.circle(x - 11, y - 13, 3, '#212529'); K.circle(x + 13, y - 13, 3, '#212529') }
+  g.fillStyle = h.kind === 'bunny' ? '#ffa8a8' : '#e64980'; g.beginPath(); g.ellipse(x, y - 2, 8, 6, 0, 0, 7); g.fill();
+  if (h.kind !== 'bunny') { K.circle(x, y + 10, 10, h.kind === 'gold' ? '#ffe066' : '#c49a7c'); g.fillStyle = '#fff'; g.fillRect(x - 5, y + 6, 4, 6); g.fillRect(x + 1, y + 6, 4, 6) }
+  if (h.kind === 'gold') K.text('★', x, y - 34, 18, '#fff', 'center', 900, '"Segoe UI Symbol",serif');
+  g.restore();
+}
+function draw() {
+  g.drawImage(lawn, 0, 0);
+  g.fillStyle = K.vgrad(0, 140, ['#74c0fc', '#d0ebff']); g.fillRect(0, 0, W, 140);
+  g.fillStyle = '#82c91e'; g.beginPath(); g.moveTo(0, 140); for (let x = 0; x <= W; x += 20) g.lineTo(x, 130 + Math.sin(x / 40) * 8); g.lineTo(W, 150); g.lineTo(0, 150); g.fill();
+  K.text('MOLE BASH', W / 2, 46, 28, '#fff', 'center', 900); K.text(`Score ${S.score}   ·   ${Math.ceil(S.time)}s   ·   Best ${K.best()}`, W / 2, 84, 15, '#1864ab', 'center', 800);
+  if (S.combo > 2) K.text(`Combo ×${S.combo}`, W / 2, 112, 14, '#e8590c', 'center', 900);
+  for (const h of HOLES) {
+    g.fillStyle = '#3b2412'; g.beginPath(); g.ellipse(h.x, h.y + 20, 46, 16, 0, Math.PI, 0); g.fill();
+    if (h.kind) critter(h);
+    g.fillStyle = '#5c3a1e'; g.beginPath(); g.ellipse(h.x, h.y + 22, 50, 15, 0, 0, Math.PI); g.fill(); g.fillStyle = '#8a5a2b'; g.beginPath(); g.ellipse(h.x, h.y + 24, 50, 11, 0, 0, Math.PI); g.fill();
+  }
+  if (S.hammer) { const a = S.hammer.t / .15; g.save(); g.translate(S.hammer.x + 20, S.hammer.y - 10); g.rotate(-a * .8); g.fillStyle = '#8a5a2b'; g.fillRect(-4, -4, 8, 52); K.rr(-22, -24, 44, 24, 6); g.fillStyle = '#e03131'; g.fill(); g.restore() }
+  if (S.mode === 'title') K.panel('MOLE BASH', ['Tap moles as they pop up', 'Gold moles = 50 points', "Don't bonk the bunnies!", 'Tap to start']);
+  if (S.mode === 'over') K.panel("TIME'S UP!", [`Score ${S.score}`, 'Best ' + K.best(), 'Tap to play again']);
+}
+newGame();
+K.expose(() => S);
+K.run(update, draw);
+}
+</script>
+</body>
+</html>
