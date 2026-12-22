@@ -38,11 +38,29 @@ canvas{display:block;margin:auto;width:min(100vw,${(W / H * 100).toFixed(3)}vh);
     const hs = { down: [], move: [], up: [], key: [], keyup: [] };
     K.on = (ev, fn) => hs[ev].push(fn);
     const pt = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height, id: e.pointerId } };
-    cv.addEventListener('pointerdown', e => { try { cv.setPointerCapture(e.pointerId) } catch (err) {} const p = pt(e); K.pointers.set(e.pointerId, p); unlock(); hs.down.forEach(f => f(p.x, p.y, p)) });
+    /* ---------- pause: button, P / Esc, and auto-pause when the player switches away; the ad banner shows while paused ---------- */
+    K.paused = false;
+    const pb = document.createElement('button');
+    pb.type = 'button'; pb.setAttribute('aria-label', 'Pause'); pb.textContent = 'II';
+    pb.style.cssText = 'position:fixed;z-index:40;width:30px;height:30px;border:0;border-radius:9px;background:rgba(0,0,0,.45);color:#fff;font:900 12px system-ui,sans-serif;cursor:pointer;opacity:.75;padding:0';
+    document.body.appendChild(pb);
+    const placePb = () => { const r = cv.getBoundingClientRect(); pb.style.left = (r.right - 36) + 'px'; pb.style.top = (r.top + 52 * r.height / H) + 'px'; };
+    addEventListener('resize', placePb); setTimeout(placePb, 0);
+    const playing = () => { try { const s = window.__state && window.__state(); return !s || !/^(title|over|done|won|lost|dead|gameover|result)$/.test(String(s.mode || '')); } catch (e) { return true } };
+    K.pause = on => {
+      if (on === K.paused) return; K.paused = on; K.pointers.clear(); for (const k in K.keys) K.keys[k] = false;
+      pb.textContent = on ? '▶' : 'II'; pb.setAttribute('aria-label', on ? 'Resume' : 'Pause');
+      if (window.GSAds) on ? window.GSAds.show() : window.GSAds.hide();
+    };
+    pb.addEventListener('click', e => { e.stopPropagation(); K.pause(!K.paused) });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && playing()) K.pause(true) });
+    cv.addEventListener('pointerdown', e => { if (K.paused) { K.pause(false); return } try { cv.setPointerCapture(e.pointerId) } catch (err) {} const p = pt(e); K.pointers.set(e.pointerId, p); unlock(); hs.down.forEach(f => f(p.x, p.y, p)) });
     cv.addEventListener('pointermove', e => { const p = pt(e), d = K.pointers.has(e.pointerId); if (d) K.pointers.set(e.pointerId, p); hs.move.forEach(f => f(p.x, p.y, d, p)) });
     for (const ev of ['pointerup', 'pointercancel']) cv.addEventListener(ev, e => { const p = pt(e); K.pointers.delete(e.pointerId); hs.up.forEach(f => f(p.x, p.y, p)) });
     addEventListener('keydown', e => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
+      if ((e.key === 'p' || e.key === 'P' || e.key === 'Escape') && !e.repeat) { K.pause(!K.paused); return }
+      if (K.paused) return;
       const first = !K.keys[e.key]; K.keys[e.key] = true; unlock();
       if (first) hs.key.forEach(f => f(e.key, e));
     });
@@ -230,9 +248,10 @@ canvas{display:block;margin:auto;width:min(100vw,${(W / H * 100).toFixed(3)}vh);
       let last = performance.now();
       function frame(now) {
         const dt = Math.min(.05, (now - last) / 1000); last = now; K.t += dt; K.shake = Math.max(0, K.shake - dt);
-        update(dt); fxStep(dt);
-        g.save(); if (K.shake > 0) g.translate((Math.random() - .5) * 14 * K.shake, (Math.random() - .5) * 14 * K.shake);
+        if (!K.paused) { update(dt); fxStep(dt) }
+        g.save(); if (K.shake > 0 && !K.paused) g.translate((Math.random() - .5) * 14 * K.shake, (Math.random() - .5) * 14 * K.shake);
         draw(); fxDraw(); g.restore();
+        if (K.paused) { g.fillStyle = 'rgba(5,8,20,.62)'; g.fillRect(0, 0, W, H); K.text('PAUSED', W / 2, H / 2 - 20, 34, '#fff', 'center', 900); K.text('Tap or press P to resume', W / 2, H / 2 + 14, 14, '#ced4da', 'center', 700) }
         requestAnimationFrame(frame);
       }
       requestAnimationFrame(frame);

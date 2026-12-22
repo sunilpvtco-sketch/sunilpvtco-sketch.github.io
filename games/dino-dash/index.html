@@ -13,6 +13,7 @@ canvas{display:block;margin:0 auto;height:100%;max-width:100%;aspect-ratio:9/16;
 <body>
 <canvas id="c" width="360" height="640" aria-label="Dino Racer game"></canvas>
 <script src="../_kit/compat.js"></script>
+<script src="../_kit/ads.js" defer></script>
 <script>
 {
 /** Tuning knobs — all gameplay values live here. */
@@ -26,6 +27,7 @@ let best = 0; try { best = +localStorage.getItem('dinoDashBest') || 0 } catch (e
 
 const S = { mode: 'title', lane: 1, x: laneX(1), speed: CFG.startSpeed, dist: 0, bones: 0,
   obs: [], spawnT: 0.6, roadY: 0, shake: 0, t: 0, dust: [] };
+window.__state = () => S;
 
 function laneX(l) { return ROAD_X + LANE_W * l + LANE_W / 2 }
 function reset() {
